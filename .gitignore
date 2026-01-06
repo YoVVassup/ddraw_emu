@@ -1,0 +1,59 @@
+# Build artifacts
+Build/
+bin/
+obj/
+*.o
+*.a
+*.lib
+*.dll
+*.exe
+*.pdb
+
+# Visual Studio
+.vs/
+.vscode/
+*.vcxproj.user
+*.vcxproj.filters.user
+*.sdf
+*.VC.db
+*.VC.opendb
+*.suo
+ipch/
+*.opensdf
+
+# Compiler/IDE generated
+*.ilk
+*.exp
+*.manifest
+*.res
+*.cod
+
+# IntelliSense
+.vs/
+ipch/
+
+# CodeAnalyst
+*.caw.user
+
+# Debug/Runtime output
+DxEmu/
+*.log
+*.txt.bak
+
+# Backup files
+*.bak
+*.swp
+*.swo
+*~
+
+# OS-specific
+Thumbs.db
+.DS_Store
+*.lnk
+
+# Game executables and dependencies
+D:\Games\
+*.tmp
+ddraw_patch_20120103.zip
+ddraw_patch_20120111.zip
+\#Misc

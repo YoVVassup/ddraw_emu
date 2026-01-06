@@ -1,0 +1,703 @@
+#include <ddraw/ddraw_main.hpp>
+
+#include <ddraw/iddraw1.hpp>
+#include <ddraw/iddraw2.hpp>
+#include <ddraw/iddraw4.hpp>
+#include <ddraw/iddraw7.hpp>
+#include <ddraw/iddraw_surface7.hpp>
+
+#include <ddraw/iddraw_clipper.hpp>
+#include <dinput/dinput_main.hpp>
+
+#include <commctrl.h>
+#include "apihijack.h"
+
+#include "resource.h"
+
+//////////////////////////////////////////////////////////////////////////
+
+#if DDRAW_PROXY
+typedef HRESULT (WINAPI* PFNDIRECTDRAWCREATE)(GUID FAR *, LPDIRECTDRAW FAR *, IUnknown FAR *);
+PFNDIRECTDRAWCREATE lpDirectDrawCreate = NULL;
+
+typedef HRESULT (WINAPI* PFNDIRECTDRAWCREATEEX)(GUID FAR *, LPVOID *, REFIID, IUnknown FAR *);
+PFNDIRECTDRAWCREATEEX lpDirectDrawCreateEx = NULL;
+
+typedef HRESULT (WINAPI* PFNDIRECTDRAWCREATECLIPPER)(DWORD, LPDIRECTDRAWCLIPPER FAR *, IUnknown FAR *);
+PFNDIRECTDRAWCREATECLIPPER lpDirectDrawCreateClipper = NULL;
+
+typedef HRESULT (WINAPI* PFNDIRECTDRAWENUMERATEW)(LPDDENUMCALLBACKW, LPVOID);
+PFNDIRECTDRAWENUMERATEW lpDirectDrawEnumerateW = NULL;
+
+typedef HRESULT (WINAPI* PFNDIRECTDRAWENUMERATEA)(LPDDENUMCALLBACKA, LPVOID);
+PFNDIRECTDRAWENUMERATEA lpDirectDrawEnumerateA = NULL;
+
+typedef HRESULT (WINAPI* PFNDIRECTDRAWENUMERATEEXW)(LPDDENUMCALLBACKEXW, LPVOID, DWORD);
+PFNDIRECTDRAWENUMERATEEXW lpDirectDrawEnumerateExW = NULL;
+
+typedef HRESULT (WINAPI* PFNDIRECTDRAWENUMERATEEXA)(LPDDENUMCALLBACKEXA, LPVOID, DWORD);
+PFNDIRECTDRAWENUMERATEEXA lpDirectDrawEnumerateExA = NULL;
+
+typedef VOID (WINAPI* PFNACQUIREDDTHREADLOCK)(VOID);
+PFNACQUIREDDTHREADLOCK lpAcquireDDThreadLock = NULL;
+
+typedef VOID (WINAPI* PFNRELEASEDDTHREADLOCK)(VOID);
+PFNRELEASEDDTHREADLOCK lpReleaseDDThreadLock = NULL;
+
+typedef DWORD (WINAPI* PFND3DPARSEUNKNOWNCOMMAND)(LPVOID lpCmd, LPVOID *lpRetCmd);
+PFND3DPARSEUNKNOWNCOMMAND lpD3DParseUnknownCommand = NULL;
+
+typedef HRESULT (WINAPI *PFNDLLCANUNLOADNOW)(Void);
+PFNDLLCANUNLOADNOW lpDllCanUnloadNow = NULL;
+
+typedef HRESULT (WINAPI *PFNDLLGETCLASSOBJECT)(const CLSID &rclsid, const IID &riid, Void **ppv);
+PFNDLLGETCLASSOBJECT lpDllGetClassObject = NULL;
+
+//////////////////////////////////////////////////////////////////////////
+
+HINSTANCE g_hDirectDraw = NULL;
+
+#endif // DDRAW_PROXY
+
+extern HINSTANCE g_hInstance;
+static CHAR szDebugOutputBuffer[65536];
+static DWORD dwDebugOutputLength = 0;
+
+#if DDRAW_OPENGL
+	static GLvoid glbindPrint(const GLchar* msg) {DDrawDebugLog("$OpenGL %s", msg);}
+#elif DDRAW_DIRECT3D
+
+#endif // DDRAW_OPENGL
+
+//////////////////////////////////////////////////////////////////////////
+
+BOOL APIENTRY DllMain(HANDLE hModule, DWORD ulReason, LPVOID lpReserved)
+{
+	switch (ulReason)
+	{
+		case DLL_PROCESS_ATTACH:
+			InitInstance(hModule);
+			break;
+		case DLL_PROCESS_DETACH:
+			ExitInstance();
+			break;
+		case DLL_THREAD_ATTACH:
+			break;
+		case DLL_THREAD_DETACH:
+			break;
+	}
+
+	return TRUE;
+}
+
+DxEmuDeclareAndDefineFunctionPointer(OutputDebugStringA, VOID, LPCSTR lpOutputString);
+VOID WINAPI DxEmuMakeFunctionName(OutputDebugStringA)(LPCSTR lpOutputString)
+{
+	if (lpOutputString != NULL)
+	{
+		/*while (isspace(*lpOutputString))
+		{
+			lpOutputString++;
+			if (*lpOutputString == '\0')
+				return;
+		}*/
+
+		LPSTR lpBuffer = szDebugOutputBuffer + dwDebugOutputLength; 
+		DWORD dwLength = Utils::min(Int32u((GetArrayLength(szDebugOutputBuffer) - dwDebugOutputLength) - 1), Utils::stringLength(lpOutputString));
+		Utils::copyMemory(lpBuffer, lpOutputString, dwLength);
+
+		LPSTR lpLinePtr = szDebugOutputBuffer;
+		DWORD dwLineLength = 0;
+
+		for (DWORD dwIndex = 0; dwIndex < dwLength; dwIndex++)
+		{
+			CHAR cValue = lpBuffer[dwIndex];
+			if (cValue == '\r')
+			{
+				lpBuffer[dwIndex] = '\0';
+			}
+			else if (cValue == '\n')
+			{
+				lpBuffer[dwIndex] = '\0';
+
+				LPSTR lpOutput;
+				if (dwDebugOutputLength > 0)
+				{
+					lpOutput = szDebugOutputBuffer;
+					dwLineLength += dwDebugOutputLength;
+					dwDebugOutputLength = 0;
+				} else lpOutput = lpLinePtr;
+
+				if (dwLineLength > 0)
+				{
+					while ((dwLineLength > 0) && (isspace(*lpOutput)))
+					{
+						lpOutput++;
+						dwLineLength--;
+					}
+
+					if (dwLineLength > 0)
+						DxEmuDebugLog(DxEmu, "$DebugOutput %s", lpOutput);
+				}
+
+				lpLinePtr = lpOutput + (dwLineLength + 1);
+				dwLineLength = 0;
+			} else dwLineLength++;
+		}
+
+		dwDebugOutputLength += dwLineLength;
+	}
+}
+
+DxEmuDeclareAndDefineFunctionPointer(OutputDebugStringW, VOID, LPCWSTR lpOutputString);
+VOID WINAPI DxEmuMakeFunctionName(OutputDebugStringW)(LPCWSTR lpOutputString)
+{
+	if (lpOutputString != NULL)
+	{
+		CHAR szBuffer[2048]; szBuffer[0] = '\0';
+		::WideCharToMultiByte(CP_ACP, 0, lpOutputString, -1, szBuffer, (sizeof(szBuffer) - sizeof(szBuffer[0])), NULL, NULL);
+		szBuffer[GetArrayLength(szBuffer) - 1] = '\0';
+
+		DxEmuFunctionToPointer(OutputDebugStringA)(szBuffer);
+	}
+}
+
+DxEmuDeclareAndDefineFunctionPointer(GetTickCount, DWORD, VOID);
+DWORD WINAPI DxEmuMakeFunctionName(GetTickCount)(VOID)
+{
+#if 1
+	return DxEmuFunctionToPointer(GetTickCount)();
+#else
+	//DxEmuDebugLog(DxEmu, "Emulating GetTickCount...");
+
+	HANDLE hCurrentThread = ::GetCurrentThread();
+	DWORD_PTR dwAffinityMask = ::SetThreadAffinityMask(hCurrentThread, 0x00000001);
+
+	static LARGE_INTEGER liFrequency;
+	static BOOL bHasFrequency = ::QueryPerformanceFrequency(&liFrequency);
+
+	LARGE_INTEGER liCurrentCount;
+	::QueryPerformanceCounter(&liCurrentCount);
+
+	::SetThreadAffinityMask(hCurrentThread, dwAffinityMask);
+
+	if (!bHasFrequency)
+		return DxEmuFunctionToPointer(GetTickCount)();
+
+	static LARGE_INTEGER liInitialCount = liCurrentCount;
+
+	LONGLONG llResult = ((liCurrentCount.QuadPart - liInitialCount.QuadPart) / liFrequency.QuadPart);
+	return DWORD(llResult);
+#endif
+}
+
+DxEmuDeclareAndDefineFunctionPointer(CoCreateInstance, HRESULT, REFCLSID rclsid, LPUNKNOWN pUnkOuter, DWORD dwClsContext, REFIID riid, LPVOID FAR* ppv);
+HRESULT WINAPI DxEmuMakeFunctionName(CoCreateInstance)(REFCLSID rclsid, LPUNKNOWN pUnkOuter, DWORD dwClsContext, REFIID riid, LPVOID FAR* ppv)
+{
+	DDrawFunctionProlog(rclsid, pUnkOuter, dwClsContext, riid, ppv);
+	DDrawDebugLogObject(rclsid); // TODO: DxEmu!
+	DDrawDebugLogObject(riid);
+
+	// Reference: http://msdn.microsoft.com/en-us/library/windows/desktop/ms686615%28v=vs.85%29.aspx
+	// Emulating CoCreateInstance: http://www.codeproject.com/KB/COM/Emul_CoCreateInstance.aspx
+
+	HRESULT hResult = E_NOINTERFACE;
+	BOOL bCallOriginal;
+
+	DxEmu::ModuleType moduleType = DxEmu::ModuleUnknown;
+	DxEmu::InterfaceClass interfaceClass = DxEmu::guidToInterfaceClass(rclsid, &moduleType);
+	DxEmu::InterfaceType interfaceType = DxEmu::TypeIUnknown;
+
+	if (interfaceClass != DxEmu::ClassIUnknown)
+	{
+		interfaceType = DxEmu::guidToInterfaceType(moduleType, riid);
+
+		if (interfaceType != DxEmu::TypeIUnknown)
+		{
+			DxEmuDebugLog(DxEmu, "Requested known COM interface %s from class %s...",
+				DxEmu::interfaceTypeToString(interfaceType), DxEmu::interfaceClassToString(interfaceClass));
+		}
+		else
+		{
+			DxEmuDebugLog(DxEmu, "Requested unknown COM interface from known class %s...",
+				DxEmu::interfaceClassToString(interfaceClass));
+		}
+	}
+
+	switch (moduleType)
+	{
+		case DxEmu::ModuleDirect3D7:
+		{
+			bCallOriginal = FALSE;
+			break;
+		}
+		case DxEmu::ModuleDirectDraw:
+		{
+			bCallOriginal = FALSE;
+			break;
+		}
+		case DxEmu::ModuleDirectInput:
+		{
+			bCallOriginal = FALSE;
+			break;
+		}
+		case DxEmu::ModuleDirectShow:
+		{
+			bCallOriginal = FALSE;
+			break;
+		}
+		default:
+		{
+			bCallOriginal = TRUE;
+			break;
+		}
+	}
+
+	if (bCallOriginal == TRUE)
+		hResult = DxEmuFunctionToPointer(CoCreateInstance)(rclsid, pUnkOuter, dwClsContext, riid, ppv);
+
+	DDrawFunctionEpilog(hResult);
+}
+
+HRESULT WINAPI DirectDrawCreate(GUID FAR *lpGUID, LPDIRECTDRAW FAR *lplpDD, IUnknown FAR *pUnkOuter)
+{
+#if 0
+	DDrawFunctionProlog(lpGUID, lplpDD, pUnkOuter);
+
+	LPDIRECTDRAW lpDD = NULL;
+	HRESULT hResult = lpDirectDrawCreate(lpGUID, &lpDD, pUnkOuter);
+
+	*lplpDD = reinterpret_cast<LPDIRECTDRAW>(new CDirectDraw1(reinterpret_cast<LPDIRECTDRAW7>(lpDD)));
+
+	DDrawFunctionEpilog(hResult);
+#else
+	DDrawDebugLog("Redirecting DirectDrawCreate to DirectDrawCreateEx...");
+	return DirectDrawCreateEx(lpGUID, reinterpret_cast<LPVOID*>(lplpDD), IID_IDirectDraw, pUnkOuter);
+#endif
+}
+
+HRESULT WINAPI DirectDrawCreateEx(GUID FAR * lpGUID, LPVOID *lplpDD, REFIID iid, IUnknown FAR *pUnkOuter)
+{
+	DDrawFunctionProlog(lpGUID, lplpDD, iid, pUnkOuter);
+
+	DxEmu::InterfaceType interfaceType = DxEmu::guidToInterfaceType(DxEmu::ModuleDirectDraw, iid);
+	DDrawDebugLog("Requesting interface: %s", DxEmu::interfaceTypeToString(interfaceType));
+	
+	HRESULT hResult;
+
+#if DDRAW_PROXY
+	LPDIRECTDRAW7 FAR lpDD = NULL;
+	hResult = lpDirectDrawCreateEx(lpGUID, reinterpret_cast<LPVOID*>(&lpDD), IID_IDirectDraw7, pUnkOuter);
+
+	Void* lpOutput = NULL; 
+	switch (interfaceType)
+	{
+		case DxEmu::TypeIDirectDraw1:
+		{
+			lpOutput = new CDirectDraw1(lpDD);
+			break;
+		}
+		case DxEmu::TypeIDirectDraw2:
+		{
+			lpOutput = new CDirectDraw2(lpDD);
+			break;
+		}
+		case DxEmu::TypeIDirectDraw4:
+		{
+			lpOutput = new CDirectDraw4(lpDD);
+			break;
+		}
+		case DxEmu::TypeIDirectDraw7:
+		{
+			lpOutput = new CDirectDraw7(lpDD);
+			break;
+		}
+	}
+
+	*lplpDD = reinterpret_cast<LPVOID>(lpOutput);
+#else
+	static Bool initialized = False;
+	if (!initialized)
+	{
+		initialized = True;
+
+		INITCOMMONCONTROLSEX iccEx;
+		iccEx.dwSize = sizeof(iccEx);
+		iccEx.dwICC = (ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES | ICC_PROGRESS_CLASS);
+
+		::InitCommonControlsEx(&iccEx);
+
+		#if DDRAW_OPENGL
+			glbind_set_callback(glbindPrint);
+			glbind_init(NULL, GLBIND_VERSION_ALL, GLBIND_VENDOR_ALL, (GLBIND_OPTION_CREATE_CONTEXT | GLBIND_OPTION_DRIVER_OPENGL));
+		#elif DDRAW_DIRECT3D
+	
+		#endif
+	}
+
+	switch (interfaceType)
+	{
+		case DxEmu::TypeIDirectDraw1:
+		{
+			*lplpDD = new CDirectDraw1();
+			break;
+		}
+		case DxEmu::TypeIDirectDraw2:
+		{
+			*lplpDD = new CDirectDraw2();
+			break;
+		}
+		case DxEmu::TypeIDirectDraw4:
+		{
+			*lplpDD = new CDirectDraw4();
+			break;
+		}
+		case DxEmu::TypeIDirectDraw7:
+		{
+			*lplpDD = new CDirectDraw7();
+			break;
+		}
+		default:
+		{
+			*lplpDD = NULL;
+			break;
+		}
+	}
+
+	hResult = ((*lplpDD != NULL) ? DD_OK : DDERR_UNSUPPORTED);
+	
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(hResult);
+}
+
+HRESULT WINAPI DirectDrawCreateClipper(DWORD dwFlags, LPDIRECTDRAWCLIPPER FAR *lplpDDClipper, IUnknown FAR *pUnkOuter)
+{
+	DDrawFunctionProlog(dwFlags, lplpDDClipper, pUnkOuter);
+	
+	HRESULT hResult;
+
+#if DDRAW_PROXY
+	LPDIRECTDRAWCLIPPER lpDDClipper = NULL;
+	hResult = lpDirectDrawCreateClipper(dwFlags, &lpDDClipper, pUnkOuter);
+
+	CDirectDrawClipper* clipper = new CDirectDrawClipper(lpDDClipper);
+	CDirectDrawClipper::insertPointer(clipper, lpDDClipper);
+
+	*lplpDDClipper = reinterpret_cast<LPDIRECTDRAWCLIPPER>(clipper);
+#else
+	CDirectDrawClipper* clipper = new CDirectDrawClipper(NULL);
+	*lplpDDClipper = reinterpret_cast<LPDIRECTDRAWCLIPPER>(clipper);
+
+	hResult = DD_OK;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(hResult);
+}
+
+HRESULT WINAPI DirectDrawEnumerateW(LPDDENUMCALLBACKW lpCallback, LPVOID lpContext)
+{
+	DDrawFunctionProlog(lpCallback, lpContext);
+
+	HRESULT hResult;
+
+#if DDRAW_PROXY
+	hResult = lpDirectDrawEnumerateW(lpCallback, lpContext);
+#else
+	hResult = DDERR_UNSUPPORTED;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(hResult);
+}
+
+HRESULT WINAPI DirectDrawEnumerateA(LPDDENUMCALLBACKA lpCallback, LPVOID lpContext)
+{
+	DDrawFunctionProlog(lpCallback, lpContext);
+
+	HRESULT hResult;
+
+#if DDRAW_PROXY
+	hResult = lpDirectDrawEnumerateA(lpCallback, lpContext);
+#else
+	hResult = DDERR_UNSUPPORTED;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(hResult);
+}
+
+HRESULT WINAPI DirectDrawEnumerateExW(LPDDENUMCALLBACKEXW lpCallback, LPVOID lpContext, DWORD dwFlags)
+{
+	DDrawFunctionProlog(lpCallback, lpContext, dwFlags);
+
+	HRESULT hResult;
+
+#if DDRAW_PROXY
+	hResult = lpDirectDrawEnumerateExW(lpCallback, lpContext, dwFlags);
+#else
+	hResult = DDERR_UNSUPPORTED;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(hResult);
+}
+
+HRESULT WINAPI DirectDrawEnumerateExA(LPDDENUMCALLBACKEXA lpCallback, LPVOID lpContext, DWORD dwFlags)
+{
+	DDrawFunctionProlog(lpCallback, lpContext, dwFlags);
+
+	HRESULT hResult;
+
+#if DDRAW_PROXY
+	hResult = lpDirectDrawEnumerateExA(lpCallback, lpContext, dwFlags);
+#else
+	hResult = DDERR_UNSUPPORTED;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(hResult);
+}
+
+VOID WINAPI AcquireDDThreadLock()
+{
+	DDrawFunctionProlog(0);
+
+#if DDRAW_PROXY
+	lpAcquireDDThreadLock();
+#else
+
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilogNoResult();
+}
+
+VOID WINAPI ReleaseDDThreadLock()
+{
+	DDrawFunctionProlog(0);
+
+#if DDRAW_PROXY
+	lpReleaseDDThreadLock();
+#else
+
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilogNoResult();
+}
+
+DWORD WINAPI D3DParseUnknownCommand(LPVOID lpCmd, LPVOID *lpRetCmd)
+{
+	DDrawFunctionProlog(lpCmd, lpRetCmd);
+
+	DWORD dwResult;
+
+#if DDRAW_PROXY
+	dwResult = lpD3DParseUnknownCommand(lpCmd, lpRetCmd);
+#else
+	dwResult = 0;
+#endif // DDRAW_PROXY
+	
+	DDrawFunctionEpilog(dwResult);
+}
+
+HRESULT WINAPI DllCanUnloadNow(Void)
+{
+	DDrawDebugLog("Entering function DllCanUnloadNow...");
+	
+	HRESULT hResult;
+
+#if DDRAW_PROXY
+	InitializeDirectDrawLibrary();
+
+	hResult = lpDllCanUnloadNow();
+#else
+	hResult = DDERR_UNSUPPORTED;
+#endif // DDRAW_PROXY
+
+	return hResult;
+}
+
+HRESULT WINAPI DllGetClassObject (const CLSID &rclsid, const IID &riid, Void **ppv)
+{
+	DDrawDebugLog("Entering function DllGetClassObject...");
+	
+	HRESULT hResult;
+
+#if DDRAW_PROXY
+	InitializeDirectDrawLibrary();
+
+	hResult = lpDllGetClassObject(rclsid, riid, ppv);
+#else
+	hResult = DDERR_UNSUPPORTED;
+#endif // DDRAW_PROXY
+
+	return hResult;
+}
+
+Void InitInstance(HANDLE hModule) 
+{
+	DxEmuDebugLog(DxEmu, "Entering function InitInstance...");
+
+	::DisableThreadLibraryCalls(reinterpret_cast<HMODULE>(hModule));
+
+	DxEmu::ApplicationInfo& applicationInfo = DxEmu::ApplicationInfo::getInstance();
+	Utils::eraseMemory(&applicationInfo, sizeof(applicationInfo));
+
+	applicationInfo.hInstance = reinterpret_cast<HINSTANCE>(hModule);
+
+	DxEmu::Config& config = applicationInfo.config;
+	config.loadFromFile(DxEmu::Config::FileName);
+	
+	::GetModuleFileName(NULL, applicationInfo.szModuleFileName, sizeof(applicationInfo.szModuleFileName));
+	applicationInfo.szModuleFileName[GetArrayLength(applicationInfo.szModuleFileName) - 1] = '\0';
+
+	DxEmuDebugLog(DxEmu, "Host application: %s", applicationInfo.szModuleFileName);
+
+	strcpy_s(applicationInfo.szCommandLine, sizeof(applicationInfo.szCommandLine), ::GetCommandLine());
+	DxEmuDebugLog(DxEmu, "Command line: %s", applicationInfo.szCommandLine);
+
+	Utils::FileVersionInfo& fileVersionInfo = applicationInfo.fileVersionInfo;
+	if (Utils::getFileVersionInfo(applicationInfo.szModuleFileName, fileVersionInfo))
+	{
+		DxEmuDebugLog(DxEmu, "Version[File = %s; Product = %s]", fileVersionInfo.fileVersionText, fileVersionInfo.productVersionText);
+		DxEmuDebugLog(DxEmu, "VersionEx[File = %s; Product = %s; Name = %s; Description = %s]",
+			fileVersionInfo.query.fileVersion, fileVersionInfo.query.productVersion, fileVersionInfo.query.productName, fileVersionInfo.query.fileDescription);
+	}
+
+	MODULEINFO& moduleInfo = applicationInfo.moduleInfo;
+	::GetModuleInformation(::GetCurrentProcess(), NULL, &moduleInfo, sizeof(moduleInfo));
+	DxEmuDebugLog(DxEmu, "Entry point: 0x%p; BaseOfDll: 0x%p; SizeOfImage: %u", moduleInfo.EntryPoint, moduleInfo.lpBaseOfDll, moduleInfo.SizeOfImage);
+
+	if (config.application.forceSingleCore)
+	{
+		HANDLE hCurrentProcess = ::OpenProcess(PROCESS_ALL_ACCESS, FALSE, ::GetCurrentProcessId());
+	
+		DWORD dwProcessAffinityMask = 0;
+		DWORD dwSystemAffinityMask = 0;
+		::GetProcessAffinityMask(hCurrentProcess, &dwProcessAffinityMask, &dwSystemAffinityMask);
+
+		if (dwProcessAffinityMask != 0)
+		{
+			DxEmuDebugLog(DxEmu, "Process affinity mask: 0x%.8X", dwProcessAffinityMask);
+			for (DWORD dwProcessorIndex = 0; dwProcessorIndex < (sizeof(dwProcessAffinityMask) * 8); dwProcessorIndex++)
+			{
+				DWORD dwProcessorMask = (1 << dwProcessorIndex);
+				if ((dwProcessAffinityMask & dwProcessorMask) == dwProcessorMask)
+				{
+					if (::SetProcessAffinityMask(hCurrentProcess, dwProcessorMask) != FALSE)
+					{
+						DxEmuDebugLog(DxEmu, "Forced process affinity mask: 0x%.8X", dwProcessorMask);
+						break;
+					} else DxEmuDebugLog(DxEmu, "Unable to set process affinity mask!");
+				}
+			}
+		} else DxEmuDebugLog(DxEmu, "Unable to set process affinity mask!");
+
+		::CloseHandle(hCurrentProcess);
+	}
+
+	STARTUPINFO& startupInfo = applicationInfo.startupInfo;
+	startupInfo.cb = sizeof(startupInfo);
+	::GetStartupInfo(&startupInfo);
+
+	if ((startupInfo.dwFlags & STARTF_USESTDHANDLES) == STARTF_USESTDHANDLES)
+		DxEmuDebugLog(DxEmu, "hStdInput = 0x%p; hStdOutput = 0x%p; hStdError = 0x%p", startupInfo.hStdInput, startupInfo.hStdOutput, startupInfo.hStdError);
+
+#if DDRAW_PROXY
+	g_hDirectDraw = NULL;
+#else
+	DLLHook kernel32Hook =
+	{
+		"Kernel32.dll",
+		False, NULL,
+		{
+			// Name of original	   Name of proxy function
+			DxEmuFunctionHookEntry(OutputDebugStringA),
+			DxEmuFunctionHookEntry(OutputDebugStringW),
+			//DxEmuFunctionHookEntry(GetTickCount),
+			DxEmuFunctionHookEnd()
+		}
+	};
+
+	//DxEmuMakeFunctionName(GetTickCount)();
+
+	DLLHook ole32Hook =
+	{
+		"Ole32.dll",
+		False, NULL,
+		{
+			// Name of original	   Name of proxy function
+			DxEmuFunctionHookEntry(CoCreateInstance),
+			DxEmuFunctionHookEnd()
+		}
+	};
+
+	DLLHook* libraryHookList[] = {&kernel32Hook, &ole32Hook};
+
+	for (Int32u i = 0; i < GetArrayLength(libraryHookList); i++)
+	{
+		DLLHook* libraryHook = libraryHookList[i];
+		DxEmuDebugLog(DxEmu, "Hooking library %s...", libraryHook->libraryName);
+		if (!HookLibrary(libraryHook))
+			DxEmuDebugLog(DxEmu, "Unable to hook library!");
+	}
+
+	HookDirectInputLibrary();
+
+	DDrawDebugLog("Raw memory usage of IDirectDraw7 interface: %d bytes", sizeof(CDirectDraw7));
+	DDrawDebugLog("Raw memory usage of IDirectDrawSurface7 interface: %d bytes", sizeof(CDirectDrawSurface7));
+
+#endif // DDRAW_PROXY
+}
+
+#if DDRAW_PROXY
+Void InitializeDirectDrawLibrary(Void)
+{
+	if (g_hDirectDraw != NULL)
+		return;
+
+	DDrawDebugLog("Entering function InitializeDirectDrawLibrary");
+
+	Char buffer[MAX_PATH];
+	UINT uLength = ::GetSystemDirectory(buffer, sizeof(buffer));
+
+	// Append dll name
+	strcat_s((buffer + uLength), (sizeof(buffer) - uLength), "\\ddraw.dll");
+
+	g_hDirectDraw = ::LoadLibrary(buffer);
+	if (g_hDirectDraw == NULL)
+	{
+		DDrawErrorLog("Cannot load ddraw.dll!");
+		return;
+	}
+
+	lpDirectDrawCreate = reinterpret_cast<PFNDIRECTDRAWCREATE>(GetProcAddress(g_hDirectDraw, "DirectDrawCreate"));
+	lpDirectDrawCreateEx = reinterpret_cast<PFNDIRECTDRAWCREATEEX>(GetProcAddress(g_hDirectDraw, "DirectDrawCreateEx"));
+	lpDirectDrawCreateClipper = reinterpret_cast<PFNDIRECTDRAWCREATECLIPPER>(GetProcAddress(g_hDirectDraw, "DirectDrawCreateClipper"));
+	lpDirectDrawEnumerateW = reinterpret_cast<PFNDIRECTDRAWENUMERATEW>(GetProcAddress(g_hDirectDraw, "DirectDrawEnumerateW"));
+	lpDirectDrawEnumerateA = reinterpret_cast<PFNDIRECTDRAWENUMERATEA>(GetProcAddress(g_hDirectDraw, "DirectDrawEnumerateA"));
+	lpDirectDrawEnumerateExW = reinterpret_cast<PFNDIRECTDRAWENUMERATEEXW>(GetProcAddress(g_hDirectDraw, "DirectDrawEnumerateExW"));
+	lpDirectDrawEnumerateExA = reinterpret_cast<PFNDIRECTDRAWENUMERATEEXA>(GetProcAddress(g_hDirectDraw, "DirectDrawEnumerateExA"));
+	lpAcquireDDThreadLock = reinterpret_cast<PFNACQUIREDDTHREADLOCK>(GetProcAddress(g_hDirectDraw, "AcquireDDThreadLock"));
+	lpReleaseDDThreadLock = reinterpret_cast<PFNRELEASEDDTHREADLOCK>(GetProcAddress(g_hDirectDraw, "ReleaseDDThreadLock"));
+	lpD3DParseUnknownCommand = reinterpret_cast<PFND3DPARSEUNKNOWNCOMMAND>(GetProcAddress(g_hDirectDraw, "D3DParseUnknownCommand"));
+	lpDllCanUnloadNow = reinterpret_cast<PFNDLLCANUNLOADNOW>(GetProcAddress(g_hDirectDraw, "DllCanUnloadNow"));
+	lpDllGetClassObject = reinterpret_cast<PFNDLLGETCLASSOBJECT>(GetProcAddress(g_hDirectDraw, "DllGetClassObject"));
+
+	CDirectDrawSurface7::initPointerTables();
+}
+
+#endif // DDRAW_PROXY
+
+Void ExitInstance()
+{
+	DxEmuDebugLog(DxEmu, "Entering function ExitInstance...");
+
+#if DDRAW_PROXY
+	if (g_hDirectDraw != NULL)
+	{
+		::FreeLibrary(g_hDirectDraw);
+		g_hDirectDraw = NULL;  
+	}
+#else
+
+#endif // DDRAW_PROXY
+}
+
+

@@ -1,0 +1,197 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectName>ddrawEmu</ProjectName>
+    <ProjectGuid>{62CCD15B-C8B5-43BC-94A2-553B9CBF1D66}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <CharacterSet>NotSet</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <CharacterSet>NotSet</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <_ProjectFileVersion>10.0.40219.1</_ProjectFileVersion>
+    <OutDir Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">D:\Games\BS\</OutDir>
+    <IntDir Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Build\Debug\</IntDir>
+    <LinkIncremental Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</LinkIncremental>
+    <OutDir Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">D:\Games\State of War\</OutDir>
+    <IntDir Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Build\Release\</IntDir>
+    <LinkIncremental Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">false</LinkIncremental>
+    <CodeAnalysisRuleSet Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">AllRules.ruleset</CodeAnalysisRuleSet>
+    <CodeAnalysisRules Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" />
+    <CodeAnalysisRuleAssemblies Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" />
+    <CodeAnalysisRuleSet Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">AllRules.ruleset</CodeAnalysisRuleSet>
+    <CodeAnalysisRules Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" />
+    <CodeAnalysisRuleAssemblies Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" />
+    <TargetName Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">ddraw</TargetName>
+    <TargetName Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">ddraw</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+      <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <MinimalRebuild>true</MinimalRebuild>
+      <BasicRuntimeChecks>EnableFastChecks</BasicRuntimeChecks>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>Level4</WarningLevel>
+      <DebugInformationFormat>EditAndContinue</DebugInformationFormat>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)3rdparty\;$(SolutionDir)..\CMFramework\include\;$(SolutionDir)..\GLBind\include\</AdditionalIncludeDirectories>
+      <EnableEnhancedInstructionSet>StreamingSIMDExtensions2</EnableEnhancedInstructionSet>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>delayimp.lib;psapi.lib;dbghelp.lib;ddraw.lib;dxguid.lib;amstrmid.lib;GLBind.lib;ComCtl32.lib;Gdiplus.lib;libcmtd.lib;CMFrameworkD.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <OutputFile>$(TargetPath)</OutputFile>
+      <ModuleDefinitionFile>ddraw_emu.def</ModuleDefinitionFile>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <ProgramDatabaseFile>$(OutDir)ddraw.pdb</ProgramDatabaseFile>
+      <SubSystem>Windows</SubSystem>
+      <ImportLibrary>$(OutDir)ddraw.lib</ImportLibrary>
+      <TargetMachine>MachineX86</TargetMachine>
+      <DelayLoadDLLs>user32.dll;GDI32.dll;Gdiplus.dll;opengl32.dll</DelayLoadDLLs>
+      <AdditionalLibraryDirectories>$(SolutionDir)3rdparty\DirectX8\lib\;$(SolutionDir)3rdparty\DirectX7\lib\;$(SolutionDir)..\CMFramework\Bin\;$(SolutionDir)..\GLBind\lib</AdditionalLibraryDirectories>
+      <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
+    </Link>
+    <Manifest>
+      <AdditionalManifestFiles> %(AdditionalManifestFiles)</AdditionalManifestFiles>
+    </Manifest>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <ClCompile>
+      <Optimization>Full</Optimization>
+      <InlineFunctionExpansion>OnlyExplicitInline</InlineFunctionExpansion>
+      <OmitFramePointers>true</OmitFramePointers>
+      <PreprocessorDefinitions>WIN32;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <StringPooling>true</StringPooling>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <WarningLevel>Level4</WarningLevel>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)3rdparty\;$(SolutionDir)..\CMFramework\include\;$(SolutionDir)..\GLBind\include\</AdditionalIncludeDirectories>
+      <EnableEnhancedInstructionSet>StreamingSIMDExtensions2</EnableEnhancedInstructionSet>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
+      <EnableFiberSafeOptimizations>true</EnableFiberSafeOptimizations>
+      <WholeProgramOptimization>true</WholeProgramOptimization>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>delayimp.lib;psapi.lib;dbghelp.lib;ddraw.lib;dxguid.lib;amstrmid.lib;GLBind.lib;ComCtl32.lib;Gdiplus.lib;libcmt.lib;CMFramework.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <OutputFile>$(TargetPath)</OutputFile>
+      <ModuleDefinitionFile>ddraw_emu.def</ModuleDefinitionFile>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <SubSystem>Windows</SubSystem>
+      <OptimizeReferences>true</OptimizeReferences>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <ImportLibrary>$(OutDir)ddraw_emu.lib</ImportLibrary>
+      <TargetMachine>MachineX86</TargetMachine>
+      <DelayLoadDLLs>user32.dll;GDI32.dll;Gdiplus.dll;opengl32.dll</DelayLoadDLLs>
+      <AdditionalLibraryDirectories>$(SolutionDir)3rdparty\DirectX8\lib\;$(SolutionDir)3rdparty\DirectX7\lib\;$(SolutionDir)..\CMFramework\Bin\;$(SolutionDir)..\GLBind\lib</AdditionalLibraryDirectories>
+      <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
+      <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
+    </Link>
+    <Manifest>
+      <AdditionalManifestFiles> %(AdditionalManifestFiles)</AdditionalManifestFiles>
+    </Manifest>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="3rdparty\apihijack.cpp" />
+    <ClCompile Include="ddraw\ddraw_common.cpp" />
+    <ClCompile Include="ddraw\ddraw_main.cpp" />
+    <ClCompile Include="ddraw\ddraw_shader.cpp" />
+    <ClCompile Include="ddraw\gl_program.cpp" />
+    <ClCompile Include="ddraw\gl_render_context.cpp" />
+    <ClCompile Include="ddraw\gl_shader.cpp" />
+    <ClCompile Include="ddraw\iddraw_surface3.cpp" />
+    <ClCompile Include="dinput\dinput_main.cpp" />
+    <ClCompile Include="dshow\dshow_common.cpp" />
+    <ClCompile Include="dshow\dshow_main.cpp" />
+    <ClCompile Include="dxemu\dxemu_base_class.cpp" />
+    <ClCompile Include="dxemu\dxemu_common.cpp" />
+    <ClCompile Include="ddraw\iddraw1.cpp" />
+    <ClCompile Include="ddraw\iddraw2.cpp" />
+    <ClCompile Include="ddraw\iddraw4.cpp" />
+    <ClCompile Include="ddraw\iddraw7.cpp" />
+    <ClCompile Include="ddraw\iddraw_base.cpp" />
+    <ClCompile Include="ddraw\iddraw_clipper.cpp" />
+    <ClCompile Include="ddraw\iddraw_color_control.cpp" />
+    <ClCompile Include="ddraw\iddraw_gamma_control.cpp" />
+    <ClCompile Include="ddraw\iddraw_palette.cpp" />
+    <ClCompile Include="ddraw\iddraw_surface1.cpp" />
+    <ClCompile Include="ddraw\iddraw_surface2.cpp" />
+    <ClCompile Include="ddraw\iddraw_surface4.cpp" />
+    <ClCompile Include="ddraw\iddraw_surface7.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="arrow.cur" />
+    <None Include="bin00001.bin" />
+    <None Include="bin00002.bin" />
+    <None Include="ddraw_emu.def" />
+    <None Include="rcdata1.bin" />
+    <None Include="res\arrow.cur" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="3rdparty\apihijack.h" />
+    <ClInclude Include="ddraw\ddraw_common.hpp" />
+    <ClInclude Include="ddraw\ddraw_main.hpp" />
+    <ClInclude Include="ddraw\ddraw_shader.hpp" />
+    <ClInclude Include="ddraw\gl_program.hpp" />
+    <ClInclude Include="ddraw\gl_render_context.hpp" />
+    <ClInclude Include="ddraw\gl_shader.hpp" />
+    <ClInclude Include="ddraw\iddraw_surface3.hpp" />
+    <ClInclude Include="dinput\dinput_common.hpp" />
+    <ClInclude Include="dinput\dinput_main.hpp" />
+    <ClInclude Include="dshow\dshow_common.hpp" />
+    <ClInclude Include="dshow\dshow_main.hpp" />
+    <ClInclude Include="dxemu\dxemu_base_class.hpp" />
+    <ClInclude Include="dxemu\dxemu_common.hpp" />
+    <ClInclude Include="ddraw\iddraw2.hpp" />
+    <ClInclude Include="ddraw\iddraw4.hpp" />
+    <ClInclude Include="ddraw\iddraw7.hpp" />
+    <ClInclude Include="ddraw\iddraw_base.hpp" />
+    <ClInclude Include="ddraw\iddraw_color_control.hpp" />
+    <ClInclude Include="ddraw\iddraw_gamma_control.hpp" />
+    <ClInclude Include="dxemu\dxemu_interface_wrapper.hpp" />
+    <ClInclude Include="ddraw\iddraw_clipper.hpp" />
+    <ClInclude Include="ddraw\iddraw_palette.hpp" />
+    <ClInclude Include="ddraw\iddraw_surface1.hpp" />
+    <ClInclude Include="ddraw\iddraw_surface2.hpp" />
+    <ClInclude Include="ddraw\iddraw_surface4.hpp" />
+    <ClInclude Include="ddraw\iddraw_surface7.hpp" />
+    <ClInclude Include="ddraw\iddraw1.hpp" />
+    <ClInclude Include="resource.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="ddraw_emu.rc" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

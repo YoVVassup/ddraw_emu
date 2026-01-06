@@ -1,0 +1,167 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="3rdparty\apihijack.cpp">
+      <Filter>3rdparty</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\ddraw_common.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="dinput\dinput_main.cpp">
+      <Filter>dinput</Filter>
+    </ClCompile>
+    <ClCompile Include="dxemu\dxemu_base_class.cpp">
+      <Filter>dxemu</Filter>
+    </ClCompile>
+    <ClCompile Include="dxemu\dxemu_common.cpp">
+      <Filter>dxemu</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\iddraw1.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\iddraw2.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\iddraw4.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\iddraw7.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\iddraw_base.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\iddraw_clipper.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\iddraw_color_control.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\iddraw_gamma_control.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\iddraw_palette.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\iddraw_surface1.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\iddraw_surface2.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\iddraw_surface4.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\iddraw_surface7.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="ddraw\ddraw_main.cpp">
+      <Filter>ddraw</Filter>
+    </ClCompile>
+    <ClCompile Include="dshow\dshow_main.cpp" />
+    <ClCompile Include="dshow\dshow_common.cpp" />
+    <ClCompile Include="ddraw\gl_program.cpp" />
+    <ClCompile Include="ddraw\gl_shader.cpp" />
+    <ClCompile Include="ddraw\ddraw_shader.cpp" />
+    <ClCompile Include="ddraw\gl_render_context.cpp" />
+    <ClCompile Include="ddraw\iddraw_surface3.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="3rdparty\apihijack.h">
+      <Filter>3rdparty</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\ddraw_common.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="dinput\dinput_main.hpp">
+      <Filter>dinput</Filter>
+    </ClInclude>
+    <ClInclude Include="dinput\dinput_common.hpp">
+      <Filter>dinput</Filter>
+    </ClInclude>
+    <ClInclude Include="dxemu\dxemu_interface_wrapper.hpp">
+      <Filter>dxemu</Filter>
+    </ClInclude>
+    <ClInclude Include="dxemu\dxemu_base_class.hpp">
+      <Filter>dxemu</Filter>
+    </ClInclude>
+    <ClInclude Include="dxemu\dxemu_common.hpp">
+      <Filter>dxemu</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\iddraw_surface7.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\iddraw1.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\iddraw2.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\iddraw4.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\iddraw7.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\iddraw_base.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\iddraw_clipper.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\iddraw_color_control.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\iddraw_gamma_control.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\iddraw_palette.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\iddraw_surface1.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\iddraw_surface2.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\iddraw_surface4.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="ddraw\ddraw_main.hpp">
+      <Filter>ddraw</Filter>
+    </ClInclude>
+    <ClInclude Include="resource.h" />
+    <ClInclude Include="dshow\dshow_main.hpp" />
+    <ClInclude Include="dshow\dshow_common.hpp" />
+    <ClInclude Include="ddraw\gl_program.hpp" />
+    <ClInclude Include="ddraw\gl_shader.hpp" />
+    <ClInclude Include="ddraw\ddraw_shader.hpp" />
+    <ClInclude Include="ddraw\gl_render_context.hpp" />
+    <ClInclude Include="ddraw\iddraw_surface3.hpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="ddraw_emu.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="ddraw_emu.def" />
+    <None Include="res\arrow.cur" />
+    <None Include="arrow.cur" />
+    <None Include="rcdata1.bin" />
+    <None Include="bin00001.bin" />
+    <None Include="bin00002.bin" />
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="ddraw">
+      <UniqueIdentifier>{6d3dc5a9-a894-4204-aa4a-17bc9d589549}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="dxemu">
+      <UniqueIdentifier>{be4f5413-e5dd-483a-a9c0-7ac175199acf}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="dinput">
+      <UniqueIdentifier>{2678cb65-54ba-4bdd-b83e-f0deb52f283d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="3rdparty">
+      <UniqueIdentifier>{810921e5-a545-4ce5-8c1c-57a73e20b33b}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>
