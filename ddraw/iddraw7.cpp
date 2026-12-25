@@ -1410,9 +1410,19 @@ Bool CDirectDraw7::initializeWindow()
 
 	const HINSTANCE hInstance = applicationInfo.hInstance;
 
-#if !DDRAW_INGAME_RENDER
+	// Arrow cursor from the module resources. In in-game mode it is used only
+	// when the game's window class has no cursor; a game cursor stays intact.
 	m_window.hCursor = ::LoadCursor(hInstance, MAKEINTRESOURCE(IDC_CURSOR1)); DDrawWinCheckError();
+#if !DDRAW_INGAME_RENDER
 	::SetClassLongPtr(m_window.hWnd, GCL_HCURSOR, reinterpret_cast<LONG_PTR>(m_window.hCursor)); DDrawWinCheckError();
+#else
+	if ((m_window.hCursor != NULL) && (::GetClassLongPtr(m_window.hWnd, GCL_HCURSOR) == 0))
+	{
+		::SetClassLongPtr(m_window.hWnd, GCL_HCURSOR, reinterpret_cast<LONG_PTR>(m_window.hCursor)); DDrawWinCheckError();
+	}
+#endif
+
+#if !DDRAW_INGAME_RENDER
 
 	if (config.application.debug.enabled)
 	{
@@ -2352,9 +2362,8 @@ LRESULT CALLBACK CDirectDraw7::windowProcedure(HWND hWnd, UINT uMsg, WPARAM wPar
 			assert(lParam == WM_DDRAW_INIT);
 
 			//TrackMouseEvent
-		#if !DDRAW_INGAME_RENDER
-			::SetCursor(windowInfo.hCursor);
-		#endif // DDRAW_INGAME_RENDER
+			if (windowInfo.hCursor != NULL)
+				::SetCursor(windowInfo.hCursor);
 
 			//::ShowCursor(TRUE);
 			//::ClipCursor(NULL);
@@ -2444,23 +2453,12 @@ LRESULT CALLBACK CDirectDraw7::windowProcedure(HWND hWnd, UINT uMsg, WPARAM wPar
 			break;
 		}
 		WMCase(WM_KILLFOCUS)
-
-// 			ShowCursor(TRUE);
-// 			ClipCursor(NULL);
-			bProcessed = TRUE;
-			hResult = (bProcessed ? 0 : -1);
+			// Games use focus changes to enable or release keyboard input.
+			bOriginal = TRUE;
 			break;
 		}
 		WMCase(WM_SETFOCUS)
-
-// 			RECT rWindowArea;
-// 			GetWindowRect(windowInfo.hWnd, &rWindowArea);
-// 			ClipCursor(&rWindowArea);
-// 
-// 			//SetCursorPos(gScreenWidth / 2, gScreenHeight / 2);
-// 			ShowCursor(TRUE);
-			bProcessed = TRUE;
-			hResult = (bProcessed ? 0 : -1);
+			bOriginal = TRUE;
 			break;
 		}
 		WMCase(WM_LBUTTONDOWN)
@@ -2832,10 +2830,6 @@ Bool CDirectDraw7::renderFrame()
 		acquireRenderDevice(RenderDevice::PrimaryDeviceIndex);
 
 		primarySurface->renderToFramebuffer(0);
-
-		glBegin(GL_POINTS);
-		glVertex2f(m_window.cursor.fPosX, m_window.cursor.fPosY);
-		glEnd();
 
 		RenderDevice& renderDevice = getRenderDevice(RenderDevice::PrimaryDeviceIndex);
 		GLRenderContext* renderContext = renderDevice.renderContext;

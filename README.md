@@ -280,7 +280,7 @@ class CDirectDraw7 : DDrawIntefaceInheritance2(DirectDraw7)
 - **Overlays**: Not fully implemented
 - **Page Flipping**: Edge cases may not work correctly
 - **Direct3D Backend**: Incomplete; OpenGL is the only mature path
-- **Input**: DirectInput stub only; mouse/keyboard minimal
+- **Input**: DirectInput pass-through stub (minimal); window mouse and keyboard input goes straight to the game
 - **Fullscreen Transitions**: Some games may not restore properly
 
 See `TODO.txt` for game-specific workarounds and issues.

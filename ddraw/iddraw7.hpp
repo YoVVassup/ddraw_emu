@@ -187,8 +187,8 @@ private:
 
 	#if !DDRAW_INGAME_RENDER
 		HMENU hMenu;
-		HCURSOR hCursor;
 	#endif // DDRAW_INGAME_RENDER
+		HCURSOR hCursor;
 
 		INT iPosX;
 		INT iPosY;

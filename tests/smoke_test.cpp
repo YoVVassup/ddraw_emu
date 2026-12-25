@@ -4227,6 +4227,277 @@ static int testCreateSurfaceInvalidParams(HMODULE hModule)
     return exitCode;
 }
 
+static const UINT g_inputTestMessages[] = {
+    WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEWHEEL, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    WM_KEYDOWN, WM_KEYUP, WM_CHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_SYSCHAR,
+    WM_SETFOCUS, WM_KILLFOCUS, WM_ACTIVATE, WM_SETCURSOR, WM_INPUT
+};
+static const int g_inputTestMessageCount =
+    static_cast<int>(sizeof(g_inputTestMessages) / sizeof(g_inputTestMessages[0]));
+static int g_inputTestCounts[g_inputTestMessageCount];
+
+static int inputTestMessageIndex(UINT uMsg)
+{
+    for (int i = 0; i < g_inputTestMessageCount; i++)
+    {
+        if (g_inputTestMessages[i] == uMsg) return i;
+    }
+    return -1;
+}
+
+static LRESULT CALLBACK inputTestWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    const int index = inputTestMessageIndex(uMsg);
+    if (index >= 0) g_inputTestCounts[index]++;
+    return DefWindowProcA(hWnd, uMsg, wParam, lParam);
+}
+
+struct FindOverlayContext
+{
+    HWND owner;
+    HWND overlay;
+};
+
+static BOOL CALLBACK findOverlayWindowProc(HWND hWnd, LPARAM lParam)
+{
+    FindOverlayContext* ctx = reinterpret_cast<FindOverlayContext*>(lParam);
+    char className[64] = {};
+    if (GetClassNameA(hWnd, className, sizeof(className)) == 0) return TRUE;
+    if (strcmp(className, "DxEmuRenderOverlay") != 0) return TRUE;
+    if (GetWindow(hWnd, GW_OWNER) != ctx->owner) return TRUE;
+    ctx->overlay = hWnd;
+    return FALSE;
+}
+
+static int createInputTestWindow(DirectDrawCreateExProc createEx,
+    const char* className, HCURSOR classCursor, HWND* outWnd,
+    IDirectDraw7** outDD7, IDirectDrawSurface7** outSurface)
+{
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = inputTestWndProc;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = className;
+    windowClass.hCursor = classCursor;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, className, "input", WS_OVERLAPPEDWINDOW,
+        20, 20, 240, 160, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL)
+    {
+        UnregisterClassA(className, hInstance);
+        return 1;
+    }
+    ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+    UpdateWindow(hWnd);
+
+    HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(outDD7), IID_IDirectDraw7, NULL);
+    if (FAILED(hResult) || *outDD7 == NULL)
+    {
+        DestroyWindow(hWnd);
+        UnregisterClassA(className, hInstance);
+        return 1;
+    }
+    (*outDD7)->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+    DDSURFACEDESC2 desc = {};
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    desc.dwWidth = 16;
+    desc.dwHeight = 16;
+    desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+    if (FAILED((*outDD7)->CreateSurface(&desc, outSurface, NULL)) || *outSurface == NULL)
+    {
+        (*outDD7)->Release();
+        *outDD7 = NULL;
+        DestroyWindow(hWnd);
+        UnregisterClassA(className, hInstance);
+        return 1;
+    }
+
+    *outWnd = hWnd;
+    return 0;
+}
+
+static void destroyInputTestWindow(const char* className, HWND hWnd,
+    IDirectDrawSurface7* surface, IDirectDraw7* dd7)
+{
+    if (surface != NULL) surface->Release();
+    if (dd7 != NULL) dd7->Release();
+    if (hWnd != NULL) DestroyWindow(hWnd);
+    UnregisterClassA(className, GetModuleHandleA(NULL));
+}
+
+static int testInputForwardingAndCursor(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    int exitCode = 1;
+
+    // Phase 1: default cursor, overlay click-through and message forwarding.
+    {
+        const char* const windowClassName = "DxEmuSmokeInputWindow";
+        HWND hWnd = NULL;
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* surface = NULL;
+        if (createInputTestWindow(createEx, windowClassName, NULL,
+            &hWnd, &dd7, &surface) != 0)
+            return 1;
+
+        do
+        {
+            FindOverlayContext ctx = { hWnd, NULL };
+            EnumWindows(findOverlayWindowProc, reinterpret_cast<LPARAM>(&ctx));
+            if (ctx.overlay == NULL)
+            {
+                fprintf(stderr, "FAIL input: render overlay window not found\n");
+                break;
+            }
+
+            const LONG_PTR exStyle = GetWindowLongPtrA(ctx.overlay, GWL_EXSTYLE);
+            const LONG_PTR requiredExStyle = WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_LAYERED;
+            if ((exStyle & requiredExStyle) != requiredExStyle)
+            {
+                fprintf(stderr, "FAIL input: overlay exstyle 0x%08lX\n",
+                    static_cast<unsigned long>(exStyle));
+                break;
+            }
+            if (GetWindow(ctx.overlay, GW_OWNER) != hWnd)
+            {
+                fprintf(stderr, "FAIL input: overlay owner\n");
+                break;
+            }
+
+            RECT clientRect = {};
+            GetClientRect(hWnd, &clientRect);
+            POINT origin = { 0, 0 };
+            ClientToScreen(hWnd, &origin);
+            RECT overlayRect = {};
+            GetWindowRect(ctx.overlay, &overlayRect);
+            if ((overlayRect.left != origin.x) || (overlayRect.top != origin.y) ||
+                (overlayRect.right - overlayRect.left != clientRect.right - clientRect.left) ||
+                (overlayRect.bottom - overlayRect.top != clientRect.bottom - clientRect.top))
+            {
+                fprintf(stderr, "FAIL input: overlay geometry\n");
+                break;
+            }
+
+            // Click-through: the overlay has WS_EX_TRANSPARENT, so a point over
+            // it must hit the game window, not the overlay. Raise the game
+            // window first so a window from an earlier test cannot cover it.
+            SetWindowPos(hWnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            POINT center = { (overlayRect.left + overlayRect.right) / 2,
+                (overlayRect.top + overlayRect.bottom) / 2 };
+            HWND hitWnd = NULL;
+            for (int attempt = 0; attempt < 20; attempt++)
+            {
+                hitWnd = WindowFromPoint(center);
+                if (hitWnd == hWnd) break;
+                Sleep(25);
+            }
+            // Another top-level window may cover the test window on a busy
+            // desktop. Only an overlay hit is a failure; a third-party hit
+            // means the point cannot be checked here.
+            if (hitWnd == ctx.overlay)
+            {
+                fprintf(stderr, "FAIL input: overlay intercepts mouse hit testing\n");
+                break;
+            }
+
+            // The test window class has no cursor. The emulator must give it
+            // the module arrow cursor, and WM_SETCURSOR must reach the game.
+            HCURSOR classCursor = reinterpret_cast<HCURSOR>(GetClassLongPtrA(hWnd, GCL_HCURSOR));
+            if (classCursor == NULL)
+            {
+                fprintf(stderr, "FAIL input: default cursor not set\n");
+                break;
+            }
+
+            bool forwardOk = true;
+            for (int i = 0; i < g_inputTestMessageCount && forwardOk; i++)
+            {
+                const UINT uMsg = g_inputTestMessages[i];
+                WPARAM wParam = 0;
+                LPARAM lParam = 0;
+                switch (uMsg)
+                {
+                case WM_MOUSEMOVE:
+                case WM_LBUTTONDOWN:
+                case WM_LBUTTONUP:
+                case WM_RBUTTONDOWN:
+                case WM_RBUTTONUP:
+                case WM_MBUTTONDOWN:
+                case WM_MBUTTONUP:
+                case WM_XBUTTONDOWN:
+                case WM_XBUTTONUP:
+                    lParam = MAKELPARAM(10, 20);
+                    break;
+                case WM_MOUSEWHEEL:
+                    lParam = MAKELPARAM(0, 120);
+                    break;
+                case WM_KEYDOWN:
+                case WM_KEYUP:
+                case WM_CHAR:
+                case WM_SYSKEYDOWN:
+                case WM_SYSKEYUP:
+                case WM_SYSCHAR:
+                    lParam = 0x001E0001;
+                    break;
+                case WM_SETCURSOR:
+                    wParam = reinterpret_cast<WPARAM>(hWnd);
+                    lParam = MAKELPARAM(HTCLIENT, WM_MOUSEMOVE);
+                    break;
+                default:
+                    break;
+                }
+
+                const int before = g_inputTestCounts[i];
+                SendMessageA(hWnd, uMsg, wParam, lParam);
+                if (g_inputTestCounts[i] != before + 1)
+                {
+                    fprintf(stderr, "FAIL input: message 0x%04X not forwarded\n", uMsg);
+                    forwardOk = false;
+                }
+                if ((uMsg == WM_SETCURSOR) && (GetCursor() != classCursor))
+                {
+                    fprintf(stderr, "FAIL input: WM_SETCURSOR did not set the class cursor\n");
+                    forwardOk = false;
+                }
+            }
+            if (!forwardOk) break;
+
+            exitCode = 0;
+        } while (false);
+
+        destroyInputTestWindow(windowClassName, hWnd, surface, dd7);
+        if (exitCode != 0) return exitCode;
+    }
+
+    // Phase 2: a cursor set by the game's window class must stay unchanged.
+    {
+        const char* const windowClassName = "DxEmuSmokeInputCursorWindow";
+        HCURSOR gameCursor = LoadCursorA(NULL, IDC_ARROW);
+        HWND hWnd = NULL;
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* surface = NULL;
+        if (createInputTestWindow(createEx, windowClassName, gameCursor,
+            &hWnd, &dd7, &surface) != 0)
+            return 1;
+
+        HCURSOR classCursor = reinterpret_cast<HCURSOR>(GetClassLongPtrA(hWnd, GCL_HCURSOR));
+        if (classCursor != gameCursor)
+            fprintf(stderr, "FAIL input: game window cursor was replaced\n");
+        else exitCode = 0;
+
+        destroyInputTestWindow(windowClassName, hWnd, surface, dd7);
+    }
+
+    return exitCode;
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2)
@@ -4320,6 +4591,8 @@ int main(int argc, char** argv)
     if (testBlitClipper(hModule) != 0) { fprintf(stderr, "FAIL BlitClipper\n"); return 1; }
     fprintf(stderr, "CreateSurfaceInvalidParams\n"); fflush(stderr);
     if (testCreateSurfaceInvalidParams(hModule) != 0) { fprintf(stderr, "FAIL CreateSurfaceInvalidParams\n"); return 1; }
+    fprintf(stderr, "InputForwardingAndCursor\n"); fflush(stderr);
+    if (testInputForwardingAndCursor(hModule) != 0) { fprintf(stderr, "FAIL InputForwardingAndCursor\n"); return 1; }
     fprintf(stderr, "PASS: smoke tests passed\n");
     FreeLibrary(hModule);
     return 0;

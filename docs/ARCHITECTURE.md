@@ -143,6 +143,23 @@ client area (`HWND_TOP` in windowed mode, `HWND_TOPMOST` in full-screen). The
 game window never draws OpenGL directly. The overlay window has the only GL
 context, and presentation draws into its default framebuffer.
 
+### Input and cursor
+
+The overlay is click-through (`WS_EX_TRANSPARENT`) and never activates
+(`WS_EX_NOACTIVATE`), so mouse, keyboard and cursor messages go to the game
+window. `windowProcedure` forwards input and focus messages (`WM_MOUSEMOVE`,
+`WM_*BUTTON*`, `WM_MOUSEWHEEL`, `WM_KEY*`, `WM_CHAR`, `WM_SYS*`, `WM_INPUT`,
+`WM_SETFOCUS`, `WM_KILLFOCUS`, `WM_ACTIVATE`, `WM_SETCURSOR`) to the game's
+original window procedure. It only mirrors the mouse position from
+`WM_MOUSEMOVE` into `m_window.cursor`; `WM_MOVE`, `WM_MOVING`, `WM_ERASEBKGND`
+and similar messages are swallowed.
+
+The Windows cursor is drawn by the system above the overlay; `renderFrame` does
+not draw a software cursor. The game controls the cursor through
+`WM_SETCURSOR` and `SetCursor`. When the game's window class has no cursor, the
+emulator gives the class the module arrow cursor (`IDC_CURSOR1`, `arrow.cur`)
+at window setup; a class cursor set by the game is left unchanged.
+
 ### Render device locking
 
 OpenGL calls are only valid while the context is current on the calling thread.
@@ -394,7 +411,7 @@ locked. Otherwise it:
    - **Color primary**: `glBlitFramebufferEXT` copies the surface FBO to the
      window framebuffer, clearing the window and flipping Y so the image is
      upright. The content stretches to the window backbuffer size.
-3. Draws the software cursor as a point and calls `swapBuffers()`.
+3. Calls `swapBuffers()`.
 4. Releases the render device.
 
 `DDRAW_USE_RENDER_THREAD` (currently `0`) would run `renderFrame()` in a
@@ -479,7 +496,8 @@ successful context create and destroy.
   land in the source tree. Tests cover interface lifetimes and refcounts,
   concurrency, surface creation validation, Lock/Unlock, blits (palettized,
   format conversion, source and destination color keys, RECT and clipper
-  clipping), Flip, and repeated DirectDraw create/destroy cycles.
+  clipping), Flip, repeated DirectDraw create/destroy cycles, overlay
+  click-through, input message forwarding and cursor defaults.
 - **Visual regression** (`tests/run_visual_regression.sh`): installs the built
   DLL into a Command & Conquer: Yuri's Revenge installation, opens the menu,
   captures the client area and compares it with `tests/reference_menu.bmp`. It
