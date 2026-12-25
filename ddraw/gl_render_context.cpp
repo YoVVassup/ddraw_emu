@@ -240,7 +240,7 @@ Bool GLRenderContext::create(HWND hWnd, HDC hDC, FormatDescriptor& formatDescrip
 				iMultisampleCount = iValuesIList[2];
 			}
 
-			bResult = wglSetPixelFormat(hDC, iPixelFormat, &pfd);
+			bResult = ::SetPixelFormat(hDC, iPixelFormat, &pfd);
 			if (bResult == TRUE)
 				break;
 		}
@@ -250,8 +250,8 @@ Bool GLRenderContext::create(HWND hWnd, HDC hDC, FormatDescriptor& formatDescrip
 	}
 	else
 	{
-		INT iFormat = wglChoosePixelFormat(hDC, &pfd);
-		BOOL bResult = wglSetPixelFormat(hDC, iFormat, &pfd);
+		INT iFormat = ::ChoosePixelFormat(hDC, &pfd);
+		BOOL bResult = ::SetPixelFormat(hDC, iFormat, &pfd);
 		if (bResult == FALSE)
 		{
 			DxEmuDebugLog(DxEmu, "$OpenGL Could not select pixel format!");

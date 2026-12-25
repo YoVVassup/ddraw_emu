@@ -43,6 +43,44 @@ textures into FBOs with OpenGL. Only the present step draws to the window.
 | `build.sh`, `CMakeLists.txt`, `ddraw_emu.vcxproj` | MinGW, CMake and Visual Studio builds |
 | `.github/workflows/ci.yml` | CI: Debug and Release build + smoke tests on Windows with Mesa software OpenGL |
 
+## Third-party dependencies
+
+Third-party code is kept in Git submodules in `3rdparty/`:
+
+- `3rdparty/directdraw` points to `Olde-Skuul/directdraw` (branch `main`).
+  `ddraw/ddraw_common.hpp` and `tests/smoke_test.cpp` include
+  `Include/ddraw.h` from it.
+- `3rdparty/directx8` points to `edgeforce/directx8` (branch `msdx8`).
+  `dinput/dinput_common.hpp` includes `include/dinput.h` from it. Its `lib/`
+  directory is on the Visual Studio library path.
+- `3rdparty/glad` points to `dav1dde/glad` (branch `glad2`). This submodule is
+  the glad 2 generator, not a ready-to-use loader.
+
+After cloning, initialize the submodules before building (`git clone --recursive`
+also does this):
+
+```
+git submodule update --init --recursive
+```
+
+The generated glad loader is checked in at `3rdparty/glad_generated/`
+(`include/glad/gl.h`, `include/glad/wgl.h`, `include/KHR/khrplatform.h`,
+`src/gl.c`, `src/wgl.c`). The build compiles these files through the normal
+source lists; Python is not needed for a normal build. Regenerate them after
+changing the API or extension list (requires Python 3.8+ with Jinja2):
+
+```text
+PYTHONPATH=3rdparty/glad python -m glad --quiet \
+  --api "gl:compatibility=3.3,wgl:compatibility=1.0" \
+  --extensions "GL_ARB_shader_objects,GL_ARB_vertex_shader,GL_ARB_fragment_shader,GL_ARB_vertex_buffer_object,GL_ARB_pixel_buffer_object,GL_ARB_multitexture,GL_EXT_framebuffer_object,GL_EXT_framebuffer_blit,GL_EXT_texture_filter_anisotropic,GL_ATI_meminfo,GL_NVX_gpu_memory_info,WGL_ARB_pixel_format,WGL_ARB_multisample,WGL_ARB_create_context,WGL_ARB_extensions_string,WGL_EXT_swap_control,WGL_AMD_gpu_association" \
+  --out-path 3rdparty/glad_generated c --loader
+```
+
+`ddraw/ddraw_common.hpp` includes `glad/gl.h` and `glad/wgl.h` from
+`3rdparty/glad_generated/include/`. `ddraw/gl_loader.cpp` creates a temporary
+WGL context, calls `gladLoaderLoadWGL` and `gladLoaderLoadGL`, checks the
+required OpenGL extensions, and destroys the temporary context.
+
 ## Startup and global state
 
 `ddraw_emu.def` exports the DirectDraw entry points (`DirectDrawCreate`,

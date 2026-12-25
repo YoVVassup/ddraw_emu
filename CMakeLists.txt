@@ -117,6 +117,9 @@ target_link_libraries(ddraw_emu PRIVATE
 )
 
 if(MSVC)
+    # Avoid LNK1149: the output import library must not share its base name
+    # with the input system ddraw.lib that we link against.
+    set_target_properties(ddraw_emu PROPERTIES ARCHIVE_OUTPUT_NAME "ddraw_emu")
     target_compile_options(ddraw_emu PRIVATE /arch:SSE2)
     # Delay-loading user32, gdi32, gdiplus and opengl32 matches the original
     # project configuration. Removing it was tried for a reported MSVC
@@ -132,7 +135,9 @@ if(MSVC)
     # Resource files are resolved relative to the source directory.
     set_source_files_properties(ddraw_emu.rc PROPERTIES COMPILE_OPTIONS "-I${CMAKE_SOURCE_DIR}")
 elseif(MINGW)
-    target_compile_options(ddraw_emu PRIVATE -fpermissive -fno-strict-aliasing -w
+    target_compile_options(ddraw_emu PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:-fpermissive>
+        -fno-strict-aliasing -w
         $<$<CONFIG:Debug>:-O0 -g>
         $<$<CONFIG:Release>:-O2 -ffunction-sections>)
     target_link_options(ddraw_emu PRIVATE -static -Wl,--enable-stdcall-fixup -Wl,--kill-at

@@ -144,6 +144,12 @@ CDirectDrawSurface7::~CDirectDrawSurface7(Void)
 	{
 		m_backbufferPrevious->m_backbuffer = m_backbuffer;
 
+		// Keep the successor's back-pointer consistent: when this surface is
+		// destroyed before the following backbuffer, the successor must point
+		// to this surface's predecessor instead of to freed memory.
+		if (m_backbuffer != NULL)
+			m_backbuffer->m_backbufferPrevious = m_backbufferPrevious;
+
 		CDirectDrawSurface7* root = m_backbufferPrevious;
 		while (root->m_backbufferPrevious != NULL)
 			root = root->m_backbufferPrevious;

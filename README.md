@@ -65,7 +65,7 @@ Build with exactly one rendering backend enabled via defines in `ddraw/ddraw_com
 
 ### Requirements
 - **MinGW-w64 i686** (from MSYS2, `C:\msys64\mingw32`) or **Visual Studio 2010+**
-- **Git submodules** in `3rdparty/` (DirectDraw 7 header, DirectX 8 header, glad)
+- **Git submodules** in `3rdparty/` (DirectDraw 7 SDK, DirectX 8 SDK, glad)
 - Windows SDK for Win32 APIs
 
 External libraries `CMFramework` and `GLBind` are no longer needed. Their
@@ -74,15 +74,19 @@ and `ddraw/gl_loader.cpp` with glad (OpenGL and WGL extension loader).
 
 Third-party headers and tools are Git submodules in `3rdparty/`:
 
-- `3rdparty/directdraw` — DirectDraw 7 headers (`Olde-Skuul/directdraw`)
-- `3rdparty/directx8` — DirectX 8 headers (`edgeforce/directx8`)
-- `3rdparty/glad` — glad generator (`dav1dde/glad`, branch `glad2`)
+- `3rdparty/directdraw` — DirectDraw 7 SDK (`Olde-Skuul/directdraw`, branch `main`; `Include/ddraw.h` is used)
+- `3rdparty/directx8` — DirectX 8 SDK (`edgeforce/directx8`, branch `msdx8`; `include/dinput.h` is used)
+- `3rdparty/glad` — glad 2 generator (`dav1dde/glad`, branch `glad2`)
 
-The glad loader files in `3rdparty/glad_generated/` are stored in the repository.
-Regenerate them from the submodule with Python and Jinja2:
+The glad C loader files in `3rdparty/glad_generated/` are checked in, so a normal
+build does not need Python. Regenerate them from the glad submodule after changing
+the API or extension list (requires Python 3.8+ with Jinja2):
 
 ```
-PYTHONPATH=3rdparty/glad python -m glad --quiet --api "gl:compatibility=4.6,wgl:compatibility=1.0" --out-path 3rdparty/glad_generated c --loader
+PYTHONPATH=3rdparty/glad python -m glad --quiet \
+  --api "gl:compatibility=3.3,wgl:compatibility=1.0" \
+  --extensions "GL_ARB_shader_objects,GL_ARB_vertex_shader,GL_ARB_fragment_shader,GL_ARB_vertex_buffer_object,GL_ARB_pixel_buffer_object,GL_ARB_multitexture,GL_EXT_framebuffer_object,GL_EXT_framebuffer_blit,GL_EXT_texture_filter_anisotropic,GL_ATI_meminfo,GL_NVX_gpu_memory_info,WGL_ARB_pixel_format,WGL_ARB_multisample,WGL_ARB_create_context,WGL_ARB_extensions_string,WGL_EXT_swap_control,WGL_AMD_gpu_association" \
+  --out-path 3rdparty/glad_generated c --loader
 ```
 
 After cloning, initialize the submodules before you build:

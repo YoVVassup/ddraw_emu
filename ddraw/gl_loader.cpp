@@ -4,27 +4,9 @@
 
 #if DDRAW_OPENGL
 
-#include <stdio.h>
 #include <string.h>
 
-// Helpers used by the OpenGL renderer around Win32 pixel format calls.
-extern "C" {
-
-BOOL WINAPI wglChoosePixelFormat(HDC hDC, const PIXELFORMATDESCRIPTOR* pixelFormatDescriptor)
-{
-	if ((hDC == NULL) || (pixelFormatDescriptor == NULL)) return 0;
-	return ::ChoosePixelFormat(hDC, pixelFormatDescriptor);
-}
-
-BOOL WINAPI wglSetPixelFormat(HDC hDC, int iPixelFormat, const PIXELFORMATDESCRIPTOR* pixelFormatDescriptor)
-{
-	if ((hDC == NULL) || (pixelFormatDescriptor == NULL)) return FALSE;
-	return ::SetPixelFormat(hDC, iPixelFormat, pixelFormatDescriptor);
-}
-
-} // extern "C"
-
-static Bool loadOpenGLFromDummyContext()
+Bool initializeOpenGLLoader()
 {
 	Bool result = False;
 	HWND hWnd = NULL;
@@ -147,11 +129,6 @@ static Bool loadOpenGLFromDummyContext()
 		::UnregisterClassA(className, hInstance);
 
 	return result;
-}
-
-Bool initializeOpenGLLoader()
-{
-	return loadOpenGLFromDummyContext();
 }
 
 #endif // DDRAW_OPENGL

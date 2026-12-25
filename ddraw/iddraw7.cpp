@@ -1329,9 +1329,16 @@ Bool CDirectDraw7::removeSurfaceFromList(CDirectDrawSurface7* surface)
 
 	if (listEntry.previous != NULL)
 		listEntry.previous->m_listEntry.next = listEntry.next;
+	else if (m_surfaceList.firstEntry == surface)
+		m_surfaceList.firstEntry = listEntry.next;
 
 	if (listEntry.next != NULL)
 		listEntry.next->m_listEntry.previous = listEntry.previous;
+	else if (m_surfaceList.lastEntry == surface)
+		m_surfaceList.lastEntry = listEntry.previous;
+
+	listEntry.previous = NULL;
+	listEntry.next = NULL;
 
 	UnlockMutex(&m_surfaceList.csLockGuard);
 

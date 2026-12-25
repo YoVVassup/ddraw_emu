@@ -34,19 +34,11 @@
 	#pragma comment(lib, "ddraw.lib")
 #else
 	#if DDRAW_OPENGL
-		#if 1
-			#include <glad/gl.h>
-			#include <glad/wgl.h>
-			extern "C" {
-				BOOL WINAPI wglSwapBuffers(HDC hDC);
-				BOOL WINAPI wglChoosePixelFormat(HDC hDC, const PIXELFORMATDESCRIPTOR* pixelFormatDescriptor);
-				BOOL WINAPI wglSetPixelFormat(HDC hDC, int iPixelFormat, const PIXELFORMATDESCRIPTOR* pixelFormatDescriptor);
-			}
-			Bool initializeOpenGLLoader();
-		#else
-			#include <GL/gl.h>
-			//#pragma comment(lib, "opengl32.lib")
-		#endif
+		#include <glad/gl.h>
+		#include <glad/wgl.h>
+		// Declared by wingdi.h in some SDKs and missing in others.
+		extern "C" BOOL WINAPI wglSwapBuffers(HDC hDC);
+		Bool initializeOpenGLLoader();
 		#define DDrawGLCheckError() DxEmuDebugLogAssert(DirectDraw, glGetError(), GL_NO_ERROR, "OpenGL", __FILE__, __LINE__)
 	#elif DDRAW_DIRECT3D
 		#include <D3D9.h>

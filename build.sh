@@ -76,7 +76,7 @@ echo "Compiling..."
 OBJS=()
 for src in "${SOURCES[@]}"; do
     obj="$OBJ_DIR/${src//\//_}"
-    obj="${obj%.cpp}.o"
+    obj="${obj%.*}.o"
     case "$src" in
         *.c) compiler="$CC"; flags="$CFLAGS" ;;
         *) compiler="$CXX"; flags="$CXXFLAGS" ;;
