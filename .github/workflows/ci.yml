@@ -22,13 +22,15 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW32
           update: true
           install: mingw-w64-i686-gcc
+          # MINGW32 is deprecated but still needed for the 32-bit build.
+          suppress-deprecation-warnings: msystem-mingw32
 
       - name: Install Mesa software OpenGL
         shell: pwsh
