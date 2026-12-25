@@ -11,9 +11,11 @@ HRESULT WINAPI DirectDrawEnumerateA(LPDDENUMCALLBACKA lpCallback, LPVOID lpConte
 HRESULT WINAPI DirectDrawEnumerateExW(LPDDENUMCALLBACKEXW lpCallback, LPVOID lpContext, DWORD dwFlags);
 HRESULT WINAPI DirectDrawEnumerateExA(LPDDENUMCALLBACKEXA lpCallback, LPVOID lpContext, DWORD dwFlags);
 
+extern "C" {
 VOID WINAPI AcquireDDThreadLock(Void);
 VOID WINAPI ReleaseDDThreadLock(Void);
 DWORD WINAPI D3DParseUnknownCommand(LPVOID lpCmd, LPVOID *lpRetCmd);
+}
 HRESULT WINAPI DllCanUnloadNow(Void);
 HRESULT WINAPI DllGetClassObject (const CLSID &rclsid, const IID &riid, Void **ppv);
 

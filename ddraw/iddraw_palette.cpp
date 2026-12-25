@@ -8,9 +8,9 @@
 DDrawImplementPointerTables(LPDIRECTDRAWPALETTE, CDirectDrawPalette, 128);
 
 #if DDRAW_PROXY
-CDirectDrawPalette::CDirectDrawPalette(LPDIRECTDRAWPALETTE lpDDPalette, CDDrawBaseClass* parentObject)
+CDirectDrawPalette::CDirectDrawPalette(LPDIRECTDRAWPALETTE lpDDPalette)
 #else
-CDirectDrawPalette::CDirectDrawPalette(CDirectDraw7* directDraw, DWORD dwCaps, LPPALETTEENTRY lpEntries, CDDrawBaseClass* parentObject)
+CDirectDrawPalette::CDirectDrawPalette(CDirectDraw7* directDraw, DWORD dwCaps, LPPALETTEENTRY lpEntries)
 #endif // DDRAW_PROXY
 {
 	DDrawInterfaceConstructorProlog(IDirectDrawPalette);
@@ -19,7 +19,7 @@ CDirectDrawPalette::CDirectDrawPalette(CDirectDraw7* directDraw, DWORD dwCaps, L
 	m_iddrawPalette = lpDDPalette;
 #else
 	m_directDraw = NULL;
-	m_surface = NULL;
+	m_primaryAttachmentCount = 0;
 	m_dwCaps = dwCaps;
 	m_lpEntries = NULL;
 	dwEntryCount = 0;
@@ -40,15 +40,23 @@ CDirectDrawPalette::~CDirectDrawPalette()
 
 #else
 	delete[] m_lpEntries;
+	m_lpEntries = NULL;
 
+	if (m_directDraw != NULL)
+	{
 #if DDRAW_OPENGL
-	m_directDraw->acquireRenderDevice();
+		m_directDraw->acquireRenderDevice();
 
-	if (m_glTextureId != 0)
-		glDeleteTextures(1, &m_glTextureId); DDrawGLCheckError();
+		if (m_glTextureId != 0)
+			glDeleteTextures(1, &m_glTextureId); DDrawGLCheckError();
 
-	m_directDraw->releaseRenderDevice();
+		m_directDraw->releaseRenderDevice();
 #endif // DDRAW_OPENGL
+
+		if (!m_directDraw->isDestroying())
+			m_directDraw->decreaseReference();
+		m_directDraw = NULL;
+	}
 
 #endif // DDRAW_PROXY
 }
@@ -61,9 +69,17 @@ HRESULT CDirectDrawPalette::initializeInternal(LPDIRECTDRAW lpDD, DWORD dwFlags,
 	hResult = DDERR_UNSUPPORTED;
 #else
 
+	if (m_directDraw != NULL)
+	{
+		if (!m_directDraw->isDestroying())
+			m_directDraw->decreaseReference();
+		m_directDraw = NULL;
+	}
+
 	if (lpDD != NULL)
 	{
 		m_directDraw = reinterpret_cast<CDirectDraw7*>(lpDD);
+		m_directDraw->increaseReference();
 
 		assert((m_dwCaps & DDPCAPS_8BITENTRIES) != DDPCAPS_8BITENTRIES);
 		assert((m_dwCaps & DDPCAPS_8BIT) == DDPCAPS_8BIT);
@@ -117,6 +133,7 @@ HRESULT CDirectDrawPalette::initializeInternal(LPDIRECTDRAW lpDD, DWORD dwFlags,
 			}
 		}
 
+		m_directDraw->initializeWindow();
 		m_directDraw->acquireRenderDevice();
 
 		//*glEnable(GL_TEXTURE_2D); DDrawGLCheckError();
@@ -141,7 +158,7 @@ HRESULT CDirectDrawPalette::initializeInternal(LPDIRECTDRAW lpDD, DWORD dwFlags,
 
 		GLenum internalFormat = ((m_dwCaps & DDPCAPS_ALPHA) == DDPCAPS_ALPHA) ? GL_RGBA8 : GL_RGB8;
 
-		glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, dwEntryCount, 1, 0, GL_BGRA, GL_UNSIGNED_BYTE, textureData); DDrawGLCheckError();
+		glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, dwEntryCount, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, textureData); DDrawGLCheckError();
 
 		glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
 
@@ -213,7 +230,7 @@ HRESULT STDCALL CDirectDrawPalette::GetCaps(LPDWORD lpdwCaps)
 	{
 		*lpdwCaps = m_dwCaps;
 
-		if ((m_surface != NULL) && (m_surface->isPrimarySurface()))
+		if (m_primaryAttachmentCount != 0)
 			*lpdwCaps |= DDPCAPS_PRIMARYSURFACE;
 
 		*lpdwCaps |= DDPCAPS_VSYNC;
@@ -279,25 +296,45 @@ HRESULT STDCALL CDirectDrawPalette::SetEntries(DWORD dwFlags, DWORD dwStartingEn
 
 	if ((lpEntries != NULL) && (dwStartingEntry < dwEntryCount) && ((dwStartingEntry + dwCount) <= dwEntryCount))
 	{
-		DDrawDebugLog("Saving palette entries...");
+		if (m_directDraw == NULL)
+			hResult = DDERR_SURFACELOST;
+		else
+		{
+			DDrawDebugLog("Saving palette entries...");
 
-		Utils::copyMemory((m_lpEntries + dwStartingEntry), lpEntries, (sizeof(PALETTEENTRY) * dwCount));
+			Utils::copyMemory((m_lpEntries + dwStartingEntry), lpEntries, (sizeof(PALETTEENTRY) * dwCount));
 
-		m_directDraw->acquireRenderDevice();
+			m_directDraw->acquireRenderDevice();
 
-		assert(m_glTextureId != 0);
-		glBindTexture(GL_TEXTURE_2D, m_glTextureId); DDrawGLCheckError();
-		glPixelStorei(GL_UNPACK_ALIGNMENT, 1); DDrawGLCheckError();
+			assert(m_glTextureId != 0);
+			glBindTexture(GL_TEXTURE_2D, m_glTextureId); DDrawGLCheckError();
+			glPixelStorei(GL_UNPACK_ALIGNMENT, 1); DDrawGLCheckError();
 
-		glTexSubImage2D(GL_TEXTURE_2D, 0, dwStartingEntry, 0, dwCount, 0, GL_BGRA, GL_UNSIGNED_BYTE, lpEntries); DDrawGLCheckError();
+			glTexSubImage2D(GL_TEXTURE_2D, 0, dwStartingEntry, 0, dwCount, 0, GL_RGBA, GL_UNSIGNED_BYTE, lpEntries); DDrawGLCheckError();
 
-		glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
-		m_directDraw->releaseRenderDevice();
+			glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
+			m_directDraw->releaseRenderDevice();
 
-		hResult = DD_OK;
+			hResult = DD_OK;
+		}
 	} else hResult = DDERR_INVALIDPARAMS;
 
 #endif // DDRAW_PROXY
 
 	DDrawMethodEpilog(hResult);
 }
+
+void CDirectDrawPalette::addAttachment(BOOL primary)
+{
+	if (primary)
+		InterlockedIncrement(&m_primaryAttachmentCount);
+	increaseReference();
+}
+
+void CDirectDrawPalette::removeAttachment(BOOL primary)
+{
+	if (primary)
+		InterlockedDecrement(&m_primaryAttachmentCount);
+	decreaseReference();
+}
+

@@ -1,14 +1,15 @@
 #include <ddraw/iddraw_color_control.hpp>
 #include <ddraw/iddraw_surface7.hpp>
+#include <ddraw/iddraw7.hpp>
 
 //////////////////////////////////////////////////////////////////////////
 
 DDrawImplementPointerTables(LPDIRECTDRAWCOLORCONTROL, CDirectDrawColorControl, 128);
 
 #if DDRAW_PROXY
-CDirectDrawColorControl::CDirectDrawColorControl(LPDIRECTDRAWCOLORCONTROL lpDDColorControl, CDDrawBaseClass* parentObject)
+CDirectDrawColorControl::CDirectDrawColorControl(LPDIRECTDRAWCOLORCONTROL lpDDColorControl)
 #else
-CDirectDrawColorControl::CDirectDrawColorControl(CDirectDraw7* directDraw, CDDrawBaseClass* parentObject)
+CDirectDrawColorControl::CDirectDrawColorControl(CDirectDraw7* directDraw)
 #endif // DDRAW_PROXY
 {
 	DDrawInterfaceConstructorProlog(IDirectDrawColorControl);
@@ -16,8 +17,6 @@ CDirectDrawColorControl::CDirectDrawColorControl(CDirectDraw7* directDraw, CDDra
 #if DDRAW_PROXY
 	m_iddrawGammaControl = lpDDColorControl;
 #else
-	m_directDraw = NULL;
-	m_surface = NULL;
 
 	initializeInternal(reinterpret_cast<LPDIRECTDRAW>(directDraw));
 #endif // DDRAW_PROXY
@@ -41,7 +40,7 @@ HRESULT CDirectDrawColorControl::initializeInternal(LPDIRECTDRAW lpDD/*, DWORD d
 #if DDRAW_PROXY
 	hResult = DDERR_UNSUPPORTED;
 #else
-	m_directDraw = reinterpret_cast<CDirectDraw7*>(lpDD);
+	(void)lpDD;
 	hResult = DD_OK;
 #endif // DDRAW_PROXY
 
@@ -134,3 +133,4 @@ HRESULT STDCALL CDirectDrawColorControl::SetColorControls(LPDDCOLORCONTROL lpCol
 
 	DDrawMethodEpilog(hResult);
 }
+

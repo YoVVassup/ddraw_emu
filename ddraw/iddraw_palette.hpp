@@ -12,9 +12,9 @@ class CDirectDrawPalette : DDrawIntefaceInheritance2(DirectDrawPalette)
 {
 public:
 #if DDRAW_PROXY
-	CDirectDrawPalette(LPDIRECTDRAWPALETTE lpDDPalette, CDDrawBaseClass* parentObject = NULL);
+	CDirectDrawPalette(LPDIRECTDRAWPALETTE lpDDPalette);
 #else
-	CDirectDrawPalette(CDirectDraw7* directDraw, DWORD dwCaps, LPPALETTEENTRY lpEntries, CDDrawBaseClass* parentObject = NULL);
+	CDirectDrawPalette(CDirectDraw7* directDraw, DWORD dwCaps, LPPALETTEENTRY lpEntries);
 #endif // DDRAW_PROXY
 
 	virtual ~CDirectDrawPalette(Void);
@@ -37,7 +37,6 @@ public:
 #endif // DDRAW_PROXY
 
 	HRESULT initializeInternal(LPDIRECTDRAW lpDD, DWORD dwFlags, LPPALETTEENTRY lpDDColorTable);
-	CDirectDrawPalette* FAR getInterfacePointer() {return this;} // there are no parents!
 
 	DDrawDeclarePointerTables(LPDIRECTDRAWPALETTE);
 
@@ -46,7 +45,10 @@ private:
 	LPDIRECTDRAWPALETTE FAR m_iddrawPalette;
 #else
 	CDirectDraw7* m_directDraw;
-	CDirectDrawSurface7* m_surface;
+	volatile LONG m_primaryAttachmentCount;
+
+	void addAttachment(BOOL primary);
+	void removeAttachment(BOOL primary);
 
 	DWORD m_dwCaps;
 	LPPALETTEENTRY m_lpEntries;
@@ -57,9 +59,6 @@ private:
 	#endif // DDRAW_OPENGL
 
 #endif // DDRAW_PROXY
-
-	CDDrawBaseClass* m_parentObject;
-	/*volatile*/ Void* m_sourceAddress;
 
 	friend class CDirectDrawSurface7;
 };

@@ -34,6 +34,9 @@ public:
 	Bool isValid() const;
 	Bool isBinded() const;
 	static Bool isAnyBinded();
+	// Incremented on every context create/destroy. HGLRC handles can be reused
+	// after wglDeleteContext, so the handle alone does not identify a context.
+	static Int32u getContextGeneration();
 
 	Bool bind();
 	Bool unbind();

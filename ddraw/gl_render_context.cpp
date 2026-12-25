@@ -4,6 +4,13 @@
 
 #if DDRAW_OPENGL
 
+static LONG s_contextGeneration = 0;
+
+Int32u GLRenderContext::getContextGeneration()
+{
+	return static_cast<Int32u>(::InterlockedCompareExchange(&s_contextGeneration, 0, 0));
+}
+
 GLRenderContext::GLRenderContext()
 {
 	m_hDC = NULL;
@@ -41,6 +48,9 @@ Bool GLRenderContext::bind()
 	HDC hDC = m_hDC;
 	HGLRC hRC = m_hRC;
 
+	if ((hRC != NULL) && (wglGetCurrentContext() == hRC))
+		return True;
+
 	BOOL result = wglMakeCurrent(hDC, hRC);
 	if (result == FALSE)
 	{
@@ -56,8 +66,7 @@ Bool GLRenderContext::unbind()
 	if (!isBinded())
 		return True;
 
-	glFinish();
-
+	// wglMakeCurrent(NULL, NULL) flushes pending commands, so glFinish is not needed here.
 	BOOL result = wglMakeCurrent(NULL, NULL);
 	if (result == FALSE)
 	{
@@ -137,7 +146,7 @@ Bool GLRenderContext::create(HWND hWnd, HDC hDC, FormatDescriptor& formatDescrip
 	INT iContextVersion;
 	if ((bCompatibilityMode == FALSE) && (wglCreateContextAttribsARB != NULL))
 		iContextVersion = 30; // OpenGL v3.0
-	else if (wglChoosePixelFormatARB != NULL)
+	else if ((wglChoosePixelFormatARB != NULL) && (wglGetPixelFormatAttribivARB != NULL))
 		iContextVersion = 21; // OpenGL v2.1
 	else iContextVersion = 12; // OpenGL v1.2
 
@@ -176,11 +185,10 @@ Bool GLRenderContext::create(HWND hWnd, HDC hDC, FormatDescriptor& formatDescrip
 				0, 0
 			};
 
-			// NOTE: no need to check for error here, nNumFormats == 0 if fail 
-			wglChoosePixelFormatARB(hDC, iAttribIList, NULL, nMaxFormats, iFormats, &nNumFormats);
-
-			if (nNumFormats == 0)
+			if ((wglChoosePixelFormatARB(hDC, iAttribIList, NULL, nMaxFormats, iFormats, &nNumFormats) == FALSE) || (nNumFormats == 0))
 			{
+				nNumFormats = 0;
+
 				if (bMultisampleEnable == TRUE)
 				{
 					if (iMultisampleCount >= 2)
@@ -190,10 +198,13 @@ Bool GLRenderContext::create(HWND hWnd, HDC hDC, FormatDescriptor& formatDescrip
 				else if (iStencilBits > 0)
 					iStencilBits /= 2;
 				else if (iDepthBits > 0)
-					iStencilBits /= 2;
+					iDepthBits /= 2;
 				else break;
 			}
 		}
+
+		if (nNumFormats > nMaxFormats)
+			nNumFormats = nMaxFormats;
 
 		// try to set one of returned pixel format
 		UINT nAttributes = 3;
@@ -205,7 +216,10 @@ Bool GLRenderContext::create(HWND hWnd, HDC hDC, FormatDescriptor& formatDescrip
 		{
 			INT iPixelFormat = iFormats[iFormatIndex];
 
-			wglGetPixelFormatAttribivARB(hDC, iPixelFormat, 0, nAttributes, iAttribIList, iValuesIList);
+			memset(iValuesIList, 0, sizeof(iValuesIList));
+			if (!wglGetPixelFormatAttribivARB(hDC, iPixelFormat, 0, nAttributes, iAttribIList, iValuesIList))
+				continue;
+
 			if (iValuesIList[0] != WGL_FULL_ACCELERATION_ARB)
 			{
 				// format doesn't support hardware acceleration
@@ -328,7 +342,7 @@ Bool GLRenderContext::create(HWND hWnd, HDC hDC, FormatDescriptor& formatDescrip
 		if (bResult == FALSE)
 		{
 			DxEmuDebugLog(DxEmu, "$OpenGL Unable to turn vsync %s!", ((iSwapInterval != 0) ? "on" : "off"));
-			iSwapInterval = wglGetSwapIntervalEXT();
+			iSwapInterval = (wglGetSwapIntervalEXT != NULL) ? wglGetSwapIntervalEXT() : 0;
 		}	
 	}
 	else
@@ -342,6 +356,7 @@ Bool GLRenderContext::create(HWND hWnd, HDC hDC, FormatDescriptor& formatDescrip
 
 	m_hDC = hDC;
 	m_hRC = hRC;
+	::InterlockedIncrement(&s_contextGeneration);
 
 	formatDescriptor.colorBufferDepth = static_cast<Int32u>(iColorBits);
 	formatDescriptor.colorBufferAlpha = static_cast<Int32u>(iAlphaBits);
@@ -441,6 +456,7 @@ Bool GLRenderContext::create(const GLRenderContext& renderContext)
 
 	m_hDC = hDC;
 	m_hRC = hRC2;
+	::InterlockedIncrement(&s_contextGeneration);
 	m_formatDescriptor = renderContext.m_formatDescriptor;
 
 	return True;
@@ -463,6 +479,7 @@ Bool GLRenderContext::destroy()
 	}
 
 	m_hRC = NULL;
+	::InterlockedIncrement(&s_contextGeneration);
 	return True;
 }
 
@@ -498,7 +515,7 @@ Bool GLRenderContext::checkExtension(const Char* extension)
 			if (wglGetExtensionsStringARB == NULL)
 				return False;
 
-			extensionsStringExt = reinterpret_cast<const Char*>(wglGetExtensionsStringARB(NULL)); //g_deviceContext);
+			extensionsStringExt = reinterpret_cast<const Char*>(wglGetExtensionsStringARB((m_hDC != NULL) ? m_hDC : wglGetCurrentDC()));
 
 			if (extensionsStringExt == NULL)
 				return False;

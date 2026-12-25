@@ -6,15 +6,14 @@
 //////////////////////////////////////////////////////////////////////////
 
 class CDirectDraw7;
-class CDirectDrawSurface7;
 
 class CDirectDrawGammaControl : DDrawIntefaceInheritance2(DirectDrawGammaControl)
 {
 public:
 #if DDRAW_PROXY
-	CDirectDrawGammaControl(LPDIRECTDRAWGAMMACONTROL lpDDGammaControl, CDDrawBaseClass* parentObject = NULL);
+	CDirectDrawGammaControl(LPDIRECTDRAWGAMMACONTROL lpDDGammaControl);
 #else
-	CDirectDrawGammaControl(CDirectDraw7* directDraw, CDDrawBaseClass* parentObject = NULL);
+	CDirectDrawGammaControl(CDirectDraw7* directDraw);
 #endif // DDRAW_PROXY
 
 	virtual ~CDirectDrawGammaControl(Void);
@@ -35,7 +34,6 @@ public:
 #endif // DDRAW_PROXY
 
 	HRESULT initializeInternal(LPDIRECTDRAW lpDD/*, DWORD dwFlags*/);
-	CDirectDrawGammaControl* FAR getInterfacePointer() {return this;} // there are no parents!
 
 	DDrawDeclarePointerTables(LPDIRECTDRAWGAMMACONTROL);
 
@@ -43,13 +41,5 @@ private:
 #if DDRAW_PROXY
 	LPDIRECTDRAWGAMMACONTROL FAR m_iddrawGammaControl;
 #else
-	CDirectDraw7* m_directDraw;
-	CDirectDrawSurface7* m_surface;
-	
 #endif // DDRAW_PROXY
-
-	CDDrawBaseClass* m_parentObject;
-	/*volatile*/ Void* m_sourceAddress;
-
-	friend class CDirectDrawSurface7;
 };

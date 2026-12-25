@@ -14,10 +14,10 @@
 //////////////////////////////////////////////////////////////////////////
 
 #if DINPUT_DEBUG && DXEMU_DEBUG
-	#define DInputDebugLog(Format, ...) DxEmuDebugLog(DirectInput, Format, __VA_ARGS__)
+	#define DInputDebugLog(Format, ...) DxEmuDebugLog(DirectInput, Format, ##__VA_ARGS__)
 	#define DInputDebugLogObject(Object) DxEmuDebugLogObject(DirectInput, Object)
 	#define DInputDebugLogFlags(Type, Flags) DxEmuDebugLogFlags(DirectInput, Type, Flags)
-	#define DInputDebugLogCustom(Name, ...) DxEmuDebugLogCustom(DirectInput, Name, __VA_ARGS__)
+	#define DInputDebugLogCustom(Name, ...) DxEmuDebugLogCustom(DirectInput, Name, ##__VA_ARGS__)
 #else
 	#define DInputDebugLog(...) DxEmuEmptyLine
 	#define DInputDebugLogObject(...) DxEmuEmptyLine

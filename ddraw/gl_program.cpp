@@ -16,6 +16,8 @@ GLProgram::GLProgram()
 GLProgram::~GLProgram()
 {
 	GLhandleARB programHandle = static_cast<GLhandleARB>(m_programHandle);
+	if (programHandle == InvalidProgram)
+		return;
 
 	for (Int32u i = 0; i < ShaderCount; i++)
 	{
@@ -69,7 +71,7 @@ Bool GLProgram::attach(GLShader& shader)
 		GLhandleARB programHandle = glCreateProgramObjectARB();
 
 		GLenum error = glGetError();
-		if (error != GL_NO_ERROR)
+		if ((error != GL_NO_ERROR) || (programHandle == 0))
 		{
 			DxEmuDebugLog(DxEmu, "Cannot create program!");
 			return False;

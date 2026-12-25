@@ -20,6 +20,8 @@ GLShader::GLShader()
 GLShader::~GLShader()
 {
 	GLhandleARB shaderHandle = static_cast<GLhandleARB>(m_shaderHandle);
+	if (shaderHandle == InvalidShader)
+		return;
 
 	glDeleteObjectARB(shaderHandle);
 
@@ -56,9 +58,6 @@ Bool GLShader::compile()
 	GLint compiled = GL_FALSE;
 	glGetObjectParameterivARB(shaderHandle, GL_OBJECT_COMPILE_STATUS_ARB, &compiled);
 
-	if (error != GL_NO_ERROR)
-		error = glGetError();
-
 	if ((error != GL_NO_ERROR) || (compiled == GL_FALSE))
 	{
 		DxEmuDebugLog(DxEmu, "Cannot compile shader!");
@@ -66,7 +65,7 @@ Bool GLShader::compile()
 		GLint messageLength = 0;
 		glGetObjectParameterivARB(shaderHandle, GL_OBJECT_INFO_LOG_LENGTH_ARB, &messageLength);
 
-		if (messageLength != 0)
+		if (messageLength > 0)
 		{
 			GLcharARB* messageBuffer = new GLcharARB[messageLength + 2];
 
@@ -80,6 +79,7 @@ Bool GLShader::compile()
 			delete[] messageBuffer;
 		} else DxEmuDebugLog(DxEmu, "Cannot obtain the error message!");
 
+		return False;
 	}
 
 	return True;
@@ -94,15 +94,19 @@ Bool GLShader::loadFromString(const Char* string, ShaderType type)
 	GLhandleARB shaderHandle = glCreateShaderObjectARB(shaderType);
 
 	GLenum error = glGetError();
-	if (error != GL_NO_ERROR)
+	if ((error != GL_NO_ERROR) || (shaderHandle == 0))
 		return False;
 
 	const GLcharARB* source = static_cast<const GLcharARB*>(string);
 	GLint length = static_cast<GLint>(Utils::stringLength(string));
 
 	glShaderSourceARB(shaderHandle, 1, &source, &length);
+	error = glGetError();
 	if (error != GL_NO_ERROR)
+	{
+		glDeleteObjectARB(shaderHandle);
 		return False;
+	}
 
 	m_shaderType = type;
 	m_shaderHandle = static_cast<Int32u>(shaderHandle);
@@ -115,6 +119,8 @@ Bool GLShader::loadFromFile(const Char* fileName, ShaderType type)
 		return False;
 
 	FILE* inputFile = fopen(fileName, "r");
+	if (inputFile == NULL)
+		return False;
 
 	fseek(inputFile, 0, SEEK_END);
 	Int32u fileSize = ftell(inputFile);

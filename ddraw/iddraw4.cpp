@@ -22,7 +22,6 @@ CDirectDraw4::CDirectDraw4(CDirectDraw7* childObject)
 	else
 	{
 		m_childObject = childObject;
-		m_childObject->increaseReference();
 	}
 }
 
@@ -43,7 +42,14 @@ ULONG STDCALL CDirectDraw4::AddRef(Void)
 
 ULONG STDCALL CDirectDraw4::Release(Void)
 {
-	DDrawCallRedirect(AddRef)();
+	if (m_childObject == NULL)
+	{
+		return 0;
+	}
+	ULONG r = m_childObject->Release();
+	if (r == 0)
+		m_childObject = NULL;
+	return r;
 }
 
 HRESULT STDCALL CDirectDraw4::Compact(Void)

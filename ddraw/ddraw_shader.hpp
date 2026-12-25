@@ -98,8 +98,15 @@ public:
 	static ShaderBank& getInstance();
 
 private:
+	Bool initializeEntries();
+
+private:
 	Bool initialized;
 	CRITICAL_SECTION csLockGuard;
+#if DDRAW_OPENGL
+	HGLRC glContext;
+	Int32u glContextGeneration;
+#endif
 	ShaderInfo entryList[EntryCount];
 
 	static ShaderBank instance;

@@ -61,6 +61,8 @@ public:
 
 	CDirectDraw7* getChildObject() const {return m_childObject;}
 
+	void onDirectDrawDestroyed() { m_childObject = NULL; }
+
 private:
 	CDirectDraw7* m_childObject;
 };

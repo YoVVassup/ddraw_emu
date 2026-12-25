@@ -10,6 +10,7 @@
 #include <dinput/dinput_main.hpp>
 
 #include <commctrl.h>
+#include <dbghelp.h>
 #include "apihijack.h"
 
 #include "resource.h"
@@ -317,6 +318,7 @@ HRESULT WINAPI DirectDrawCreateEx(GUID FAR * lpGUID, LPVOID *lplpDD, REFIID iid,
 	*lplpDD = reinterpret_cast<LPVOID>(lpOutput);
 #else
 	static Bool initialized = False;
+	static Bool glbindReady = False;
 	if (!initialized)
 	{
 		initialized = True;
@@ -329,42 +331,53 @@ HRESULT WINAPI DirectDrawCreateEx(GUID FAR * lpGUID, LPVOID *lplpDD, REFIID iid,
 
 		#if DDRAW_OPENGL
 			glbind_set_callback(glbindPrint);
-			glbind_init(NULL, GLBIND_VERSION_ALL, GLBIND_VENDOR_ALL, (GLBIND_OPTION_CREATE_CONTEXT | GLBIND_OPTION_DRIVER_OPENGL));
+			glbindReady = (glbind_init(NULL, GLBIND_VERSION_ALL, GLBIND_VENDOR_ALL, (GLBIND_OPTION_CREATE_CONTEXT | GLBIND_OPTION_DRIVER_OPENGL)) == 0);
+			if (!glbindReady)
+				DDrawErrorLog("Unable to initialize OpenGL extensions!");
 		#elif DDRAW_DIRECT3D
-	
+			glbindReady = True;
 		#endif
 	}
 
-	switch (interfaceType)
+	if (!glbindReady)
 	{
-		case DxEmu::TypeIDirectDraw1:
-		{
-			*lplpDD = new CDirectDraw1();
-			break;
-		}
-		case DxEmu::TypeIDirectDraw2:
-		{
-			*lplpDD = new CDirectDraw2();
-			break;
-		}
-		case DxEmu::TypeIDirectDraw4:
-		{
-			*lplpDD = new CDirectDraw4();
-			break;
-		}
-		case DxEmu::TypeIDirectDraw7:
-		{
-			*lplpDD = new CDirectDraw7();
-			break;
-		}
-		default:
-		{
+		if (lplpDD != NULL)
 			*lplpDD = NULL;
-			break;
-		}
+		hResult = DDERR_GENERIC;
 	}
+	else
+	{
+		switch (interfaceType)
+		{
+			case DxEmu::TypeIDirectDraw1:
+			{
+				*lplpDD = new CDirectDraw1();
+				break;
+			}
+			case DxEmu::TypeIDirectDraw2:
+			{
+				*lplpDD = new CDirectDraw2();
+				break;
+			}
+			case DxEmu::TypeIDirectDraw4:
+			{
+				*lplpDD = new CDirectDraw4();
+				break;
+			}
+			case DxEmu::TypeIDirectDraw7:
+			{
+				*lplpDD = new CDirectDraw7();
+				break;
+			}
+			default:
+			{
+				*lplpDD = NULL;
+				break;
+			}
+		}
 
-	hResult = ((*lplpDD != NULL) ? DD_OK : DDERR_UNSUPPORTED);
+		hResult = ((*lplpDD != NULL) ? DD_OK : DDERR_UNSUPPORTED);
+	}
 	
 #endif // DDRAW_PROXY
 
@@ -530,8 +543,84 @@ HRESULT WINAPI DllGetClassObject (const CLSID &rclsid, const IID &riid, Void **p
 	return hResult;
 }
 
+static LONG WINAPI dxEmuUnhandledExceptionFilter(EXCEPTION_POINTERS* exceptionInfo)
+{
+	DxEmu::debugLog("DirectDraw", "Unhandled exception: 0x%.8X at 0x%p", exceptionInfo->ExceptionRecord->ExceptionCode, exceptionInfo->ExceptionRecord->ExceptionAddress);
+	DxEmu::debugLog("DirectDraw", "Context: Eip=0x%p Ebp=0x%p Esp=0x%p Esi=0x%p Ecx=0x%p Eax=0x%p Edx=0x%p", (void*)exceptionInfo->ContextRecord->Eip, (void*)exceptionInfo->ContextRecord->Ebp, (void*)exceptionInfo->ContextRecord->Esp, (void*)exceptionInfo->ContextRecord->Esi, (void*)exceptionInfo->ContextRecord->Ecx, (void*)exceptionInfo->ContextRecord->Eax, (void*)exceptionInfo->ContextRecord->Edx);
+	// Dump stack
+	DxEmu::debugLog("DirectDraw", "Stack dump:");
+	DWORD* esp = reinterpret_cast<DWORD*>(exceptionInfo->ContextRecord->Esp);
+	for (int i = 0; i < 48; i++)
+	{
+		if (IsBadReadPtr(&esp[i], 4)) { DxEmu::debugLog("DirectDraw", "  esp+%d: <unreadable>", i*4); break; }
+		char moduleName[MAX_PATH] = "?";
+		HMODULE hMod = NULL;
+		if (::GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCSTR>(esp[i]), &hMod) && hMod)
+			::GetModuleFileNameA(hMod, moduleName, MAX_PATH);
+		DxEmu::debugLog("DirectDraw", "  esp+%02d: %p %s", i*4, (void*)esp[i], moduleName);
+	}
+
+	// Walk EBP chain from faulting context
+	DWORD ebp = exceptionInfo->ContextRecord->Ebp;
+	for (int i = 0; i < 16 && ebp != 0; i++)
+	{
+		if (IsBadReadPtr(reinterpret_cast<void*>(ebp), 8)) break;
+		DWORD ret = *reinterpret_cast<DWORD*>(ebp + 4);
+		DWORD nextEbp = *reinterpret_cast<DWORD*>(ebp);
+		char moduleName[MAX_PATH] = "?";
+		HMODULE hMod = NULL;
+		if (::GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCSTR>(ret), &hMod) && hMod)
+			::GetModuleFileNameA(hMod, moduleName, MAX_PATH);
+		DxEmu::debugLog("DirectDraw", "  ebp-chain %d: ret=%p base=%p %s", i, (void*)ret, hMod, moduleName);
+		ebp = nextEbp;
+	}
+	HANDLE hProcess = ::GetCurrentProcess();
+	::SymInitialize(hProcess, NULL, TRUE);
+	STACKFRAME64 stackFrame = {0};
+	DWORD machineType = IMAGE_FILE_MACHINE_I386;
+	stackFrame.AddrPC.Offset = exceptionInfo->ContextRecord->Eip;
+	stackFrame.AddrPC.Mode = AddrModeFlat;
+	stackFrame.AddrFrame.Offset = exceptionInfo->ContextRecord->Ebp;
+	stackFrame.AddrFrame.Mode = AddrModeFlat;
+	stackFrame.AddrStack.Offset = exceptionInfo->ContextRecord->Esp;
+	stackFrame.AddrStack.Mode = AddrModeFlat;
+	for (int frame = 0; frame < 32; frame++)
+	{
+		if (!::StackWalk64(machineType, hProcess, ::GetCurrentThread(), &stackFrame, exceptionInfo->ContextRecord, NULL, ::SymFunctionTableAccess64, ::SymGetModuleBase64, NULL))
+			break;
+		if (stackFrame.AddrPC.Offset == 0)
+			break;
+		char symbolBuffer[sizeof(SYMBOL_INFO) + 256];
+		PSYMBOL_INFO symbol = reinterpret_cast<PSYMBOL_INFO>(symbolBuffer);
+		symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+		symbol->MaxNameLen = 255;
+		DWORD64 displacement = 0;
+		if (::SymFromAddr(hProcess, stackFrame.AddrPC.Offset, &displacement, symbol))
+			DxEmu::debugLog("DirectDraw", "  frame %d: %s+0x%llx (0x%p)", frame, symbol->Name, displacement, (void*)stackFrame.AddrPC.Offset);
+		else
+			DxEmu::debugLog("DirectDraw", "  frame %d: 0x%p", frame, (void*)stackFrame.AddrPC.Offset);
+	}
+	void* frames[64];
+	USHORT frameCount = ::RtlCaptureStackBackTrace(0, 64, frames, NULL);
+	for (USHORT i = 0; i < frameCount; i++)
+	{
+		char moduleName[MAX_PATH] = "?";
+		HMODULE hModule = NULL;
+		if (::GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCSTR>(frames[i]), &hModule) && hModule)
+		{
+			::GetModuleFileNameA(hModule, moduleName, MAX_PATH);
+			DxEmu::debugLog("DirectDraw", "  bt %u: %p base=%p %s", i, frames[i], hModule, moduleName);
+		}
+		else
+			DxEmu::debugLog("DirectDraw", "  bt %u: %p %s", i, frames[i], moduleName);
+	}
+	::SymCleanup(hProcess);
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+
 Void InitInstance(HANDLE hModule) 
 {
+	::SetUnhandledExceptionFilter(dxEmuUnhandledExceptionFilter);
 	DxEmuDebugLog(DxEmu, "Entering function InitInstance...");
 
 	::DisableThreadLibraryCalls(reinterpret_cast<HMODULE>(hModule));
@@ -688,6 +777,7 @@ Void InitializeDirectDrawLibrary(Void)
 Void ExitInstance()
 {
 	DxEmuDebugLog(DxEmu, "Entering function ExitInstance...");
+	DxEmu::closeDebugLog();
 
 #if DDRAW_PROXY
 	if (g_hDirectDraw != NULL)

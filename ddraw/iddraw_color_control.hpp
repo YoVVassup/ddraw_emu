@@ -6,15 +6,14 @@
 //////////////////////////////////////////////////////////////////////////
 
 class CDirectDraw7;
-class CDirectDrawSurface7;
 
 class CDirectDrawColorControl : DDrawIntefaceInheritance2(DirectDrawColorControl)
 {
 public:
 #if DDRAW_PROXY
-	CDirectDrawColorControl(LPDIRECTDRAWCOLORCONTROL lpDDColorControl, CDDrawBaseClass* parentObject = NULL);
+	CDirectDrawColorControl(LPDIRECTDRAWCOLORCONTROL lpDDColorControl);
 #else
-	CDirectDrawColorControl(CDirectDraw7* directDraw, CDDrawBaseClass* parentObject = NULL);
+	CDirectDrawColorControl(CDirectDraw7* directDraw);
 #endif // DDRAW_PROXY
 
 	virtual ~CDirectDrawColorControl(Void);
@@ -35,7 +34,6 @@ public:
 #endif // DDRAW_PROXY
 
 	HRESULT initializeInternal(LPDIRECTDRAW lpDD/*, DWORD dwFlags*/);
-	CDirectDrawColorControl* FAR getInterfacePointer() {return this;} // there are no parents!
 
 	DDrawDeclarePointerTables(LPDIRECTDRAWCOLORCONTROL);
 
@@ -43,13 +41,5 @@ private:
 #if DDRAW_PROXY
 	LPDIRECTDRAWCOLORCONTROL FAR m_iddrawGammaControl;
 #else
-	CDirectDraw7* m_directDraw;
-	CDirectDrawSurface7* m_surface;
-	
 #endif // DDRAW_PROXY
-
-	CDDrawBaseClass* m_parentObject;
-	/*volatile*/ Void* m_sourceAddress;
-
-	friend class CDirectDrawSurface7;
 };

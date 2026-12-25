@@ -44,6 +44,7 @@
 	#endif // DDRAW_DIRECT3D
 
 		CDirectDraw7* CDirectDraw7::m_instance = NULL;
+		WNDPROC CDirectDraw7::s_originalWndProc = NULL;
 #endif // DDRAW_PROXY
 
 //////////////////////////////////////////////////////////////////////////
@@ -62,6 +63,8 @@ CDirectDraw7::CDirectDraw7(CDDrawBaseClass* parentObject)
 
 	assert(m_instance == NULL); // Only one instance per process is allowed
 	m_instance = this;
+
+	m_parentObject = parentObject;
 
 	Utils::eraseMemory(&m_window, sizeof(m_window));
 	Utils::eraseMemory(&m_display, sizeof(m_display));
@@ -88,6 +91,7 @@ CDirectDraw7::CDirectDraw7(CDDrawBaseClass* parentObject)
 	InitMutex(&m_surfaceList.csLockGuard);
 
 	m_primarySurface = NULL;
+	m_destroying = FALSE;
 
 	initializeInternal(NULL);
 #endif // DDRAW_PROXY
@@ -95,27 +99,33 @@ CDirectDraw7::CDirectDraw7(CDDrawBaseClass* parentObject)
 
 CDirectDraw7::~CDirectDraw7(Void)
 {
+	DDrawDebugLog("~CDirectDraw7 entry this=%p", this);
+	m_destroying = TRUE;
 	DDrawTypeIDestructorProlog(IDirectDraw7);
 
 #if DDRAW_PROXY
 
 #else
 
+	DDrawDebugLog("~CDirectDraw7 destroy surfaces");
 	// destroy all existing surfaces
 	LockMutex(&m_surfaceList.csLockGuard);
 
-	CDirectDrawSurface7* surface = m_surfaceList.firstEntry;
+		CDirectDrawSurface7* surface = m_surfaceList.firstEntry;
 	while (surface != NULL)
 	{
 		CDirectDrawSurface7* next = surface->m_listEntry.next;
 
-		delete surface;
+		if (!surface->m_beingDestroyed)
+			delete surface;
+
 		surface = next;
 	}
 
 	UnlockMutex(&m_surfaceList.csLockGuard);
 	DeleteMutex(&m_surfaceList.csLockGuard);
 
+	DDrawDebugLog("~CDirectDraw7 render device");
 	// destroy render device
 	#if DDRAW_OPENGL
 
@@ -135,7 +145,46 @@ CDirectDraw7::~CDirectDraw7(Void)
 
 	#endif // DDRAW_DIRECT3D
 
-	::ReleaseDC(m_window.hWnd, m_window.hDC);
+	DDrawDebugLog("~CDirectDraw7 release dc");
+	if (m_window.hRenderWnd != NULL && ::IsWindow(m_window.hRenderWnd))
+	{
+		::ReleaseDC(m_window.hRenderWnd, m_window.hDC);
+		::DestroyWindow(m_window.hRenderWnd);
+	}
+	m_window.hDC = NULL;
+	m_window.hRenderWnd = NULL;
+
+	if (m_window.hWnd != NULL && ::IsWindow(m_window.hWnd))
+	{
+		HANDLE hProp = ::GetPropA(m_window.hWnd, "DxEmuOriginalWndProc");
+		if (hProp != NULL)
+		{
+			WNDPROC original = reinterpret_cast<WNDPROC>(hProp);
+			if (original == NULL)
+				original = m_window.wndProc;
+			if (original != NULL)
+			{
+				::SetWindowLongPtr(m_window.hWnd, GWL_WNDPROC, reinterpret_cast<LONG_PTR>(original));
+				DDrawWinCheckError();
+			}
+			::RemovePropA(m_window.hWnd, "DxEmuOriginalWndProc");
+		}
+		else if (m_window.wndProc != NULL)
+		{
+			::SetWindowLongPtr(m_window.hWnd, GWL_WNDPROC, reinterpret_cast<LONG_PTR>(m_window.wndProc));
+			DDrawWinCheckError();
+		}
+	}
+	if (m_parentObject != NULL)
+	{
+		m_parentObject->onDirectDrawDestroyed();
+	}
+
+	DDrawDebugLog("~CDirectDraw7 clearing instance");
+	m_instance = NULL;
+	DDrawDebugLog("~CDirectDraw7 instance cleared");
+
+	DDrawDebugLog("~CDirectDraw7 instance cleared2");
 
 #endif // DDRAW_PROXY
 }
@@ -259,6 +308,7 @@ HRESULT STDCALL CDirectDraw7::QueryInterface(REFIID riid, LPVOID FAR * ppvObject
 					if ((m_parentObject != NULL) && (m_parentObject->getInterfaceType() == interfaceType))
 						*ppvObject = m_parentObject;
 					else *ppvObject = new CDirectDraw1(this);
+					increaseReference();
 					break;
 				}
 				case DxEmu::TypeIDirectDraw2:
@@ -266,6 +316,7 @@ HRESULT STDCALL CDirectDraw7::QueryInterface(REFIID riid, LPVOID FAR * ppvObject
 					if ((m_parentObject != NULL) && (m_parentObject->getInterfaceType() == interfaceType))
 						*ppvObject = m_parentObject;
 					else *ppvObject = new CDirectDraw2(this);
+					increaseReference();
 					break;
 				}
 				case DxEmu::TypeIDirectDraw4:
@@ -273,11 +324,13 @@ HRESULT STDCALL CDirectDraw7::QueryInterface(REFIID riid, LPVOID FAR * ppvObject
 					if ((m_parentObject != NULL) && (m_parentObject->getInterfaceType() == interfaceType))
 						*ppvObject = m_parentObject;
 					else *ppvObject = new CDirectDraw4(this);
+					increaseReference();
 					break;
 				}
 				case DxEmu::TypeIDirectDraw7:
 				{
 					*ppvObject = this;
+					increaseReference();
 					break;
 				}
 				default:
@@ -452,12 +505,35 @@ HRESULT STDCALL CDirectDraw7::CreateSurface(LPDDSURFACEDESC2 lpDDSurfaceDesc2, L
 	}
 #else
 
-	if (lplpDDSurface != NULL)
+	if ((lpDDSurfaceDesc2 == NULL) || (lplpDDSurface == NULL))
+	{
+		hResult = DDERR_INVALIDPARAMS;
+	}
+	else if (lpDDSurfaceDesc2->dwSize != sizeof(DDSURFACEDESC2))
+	{
+		hResult = DDERR_INVALIDPARAMS;
+	}
+	else if (((lpDDSurfaceDesc2->dwFlags & DDSD_WIDTH) && (lpDDSurfaceDesc2->dwWidth == 0)) ||
+		((lpDDSurfaceDesc2->dwFlags & DDSD_HEIGHT) && (lpDDSurfaceDesc2->dwHeight == 0)))
+	{
+		hResult = DDERR_INVALIDPARAMS;
+	}
+	else if ((lpDDSurfaceDesc2->dwFlags & DDSD_PIXELFORMAT) == DDSD_PIXELFORMAT &&
+		(lpDDSurfaceDesc2->ddpfPixelFormat.dwRGBBitCount != 8) &&
+		(lpDDSurfaceDesc2->ddpfPixelFormat.dwRGBBitCount != 16) &&
+		(lpDDSurfaceDesc2->ddpfPixelFormat.dwRGBBitCount != 24) &&
+		(lpDDSurfaceDesc2->ddpfPixelFormat.dwRGBBitCount != 32))
+	{
+		hResult = DDERR_INVALIDPIXELFORMAT;
+	}
+	else
 	{
 		initializeWindow();
 
 		CDirectDrawSurface7* surface = allocateSurface(lpDDSurfaceDesc2);
 		*lplpDDSurface = reinterpret_cast<LPDIRECTDRAWSURFACE7>(surface->getInterfacePointer());
+		void** vt = *reinterpret_cast<void***>(*lplpDDSurface);
+		DDrawDebugLog("CreateSurface returned surface=%p iface=%p vtbl=%p slot24=%p", surface, *lplpDDSurface, vt, vt[24]);
 
 		if (surface->isPrimarySurface())
 		{
@@ -474,7 +550,7 @@ HRESULT STDCALL CDirectDraw7::CreateSurface(LPDDSURFACEDESC2 lpDDSurfaceDesc2, L
 		}
 
 		hResult = DD_OK;
-	} else hResult = DDERR_INVALIDPARAMS;
+	}
 
 #endif // DDRAW_PROXY
 
@@ -1306,6 +1382,9 @@ Bool CDirectDraw7::initializeWindow()
 	//m_window.userData.securityMarker = WindowInfo::UserData::SecurityMarker;
 	//m_window.userData.directDraw = this;
 	m_window.wndProc = reinterpret_cast<WNDPROC>(::GetWindowLongPtr(m_window.hWnd, GWL_WNDPROC)); DDrawWinCheckError();
+	s_originalWndProc = m_window.wndProc;
+	if (m_window.wndProc != NULL)
+		::SetPropA(m_window.hWnd, "DxEmuOriginalWndProc", reinterpret_cast<HANDLE>(m_window.wndProc));
 	//m_window.userData.lpUserData = reinterpret_cast<LPVOID>(::GetWindowLongPtr(m_window.hWnd, GWL_USERDATA)); DDrawWinCheckError();
 	
 	//::SetWindowLongPtr(m_window.hWnd, GWL_USERDATA, reinterpret_cast<LONG>(&m_window.userData)); DDrawWinCheckError();
@@ -1314,23 +1393,19 @@ Bool CDirectDraw7::initializeWindow()
 #if 1
 	DDrawDebugLog("Setting window class style...");
 	m_window.dwClassStyle = ::GetClassLongPtr(m_window.hWnd, GCL_STYLE); DDrawWinCheckError();
-	//if ((m_window.dwClassStyle & CS_OWNDC) != CS_OWNDC)
 	{
 		const DWORD dwOriginal = m_window.dwClassStyle;
 		m_window.dwClassStyle &= ~(CS_CLASSDC | CS_PARENTDC);
-		m_window.dwClassStyle |= /*CS_OWNDC |*/ CS_VREDRAW | CS_HREDRAW | /*CS_NOCLOSE |*/ CS_DROPSHADOW;
+		m_window.dwClassStyle |= CS_VREDRAW | CS_HREDRAW | CS_DROPSHADOW;
 		const DWORD dwRequested = m_window.dwClassStyle;
 
 		::SetClassLongPtr(m_window.hWnd, GCL_STYLE, m_window.dwClassStyle); DDrawWinCheckError();
 
 		m_window.dwClassStyle = ::GetClassLongPtr(m_window.hWnd, GCL_STYLE);
 		DDrawDebugLog("Style[Original = 0x%.8X; Requested = 0x%.8X; Current = 0x%.8X]", dwOriginal, dwRequested, m_window.dwClassStyle);
-
-	#if DDRAW_OPENGL
-		if ((m_window.dwClassStyle & CS_OWNDC) != CS_OWNDC)
-			DDrawErrorLog("Window lacks CS_OWNDC style!");
-	#endif // DDRAW_OPENGL
-	}// else DDrawDebugLog("Not needed...");
+		// The game window class has no CS_OWNDC. OpenGL renders into the overlay window instead,
+		// which has its own CS_OWNDC class (see initializeRenderOverlay).
+	}
 #endif
 
 	const HINSTANCE hInstance = applicationInfo.hInstance;
@@ -1369,7 +1444,9 @@ Bool CDirectDraw7::initializeWindow()
 	}
 #endif // DDRAW_INGAME_RENDER
 	
+	initializeRenderOverlay();
 	setWindowGeometry(DefaultWindowCoord, DefaultWindowCoord, DefaultWindowCoord, DefaultWindowCoord);
+	updateRenderOverlay();
 	initializeRenderingDevice();
 
 	::SendMessage(m_window.hWnd, WM_DDRAW_INIT, 0, WM_DDRAW_INIT); DDrawWinCheckError();
@@ -1382,16 +1459,22 @@ Bool CDirectDraw7::initializeRenderingDevice()
 	if (m_renderDeviceList[0].bInitialized == TRUE)
 		return True;
 
+	if (m_window.hRenderWnd == NULL || !::IsWindow(m_window.hRenderWnd))
+	{
+		DDrawErrorLog("Render overlay not available!");
+		return False;
+	}
+
 #if DDRAW_OPENGL
 
 	// Note: After all the changes to our window, it's possible that GetDC will fail for several times, until the changes take effect.
-	if ((m_window.hDC = ::GetDC(m_window.hWnd)) == 0)
+	if ((m_window.hDC = ::GetDC(m_window.hRenderWnd)) == 0)
 	{
 		DDrawDebugLog("Waiting for device context...");
 
 		for (Int32u i = 0; i < 666; i++)
 		{
-			if ((m_window.hDC = ::GetDC(m_window.hWnd)) != 0)
+			if ((m_window.hDC = ::GetDC(m_window.hRenderWnd)) != 0)
 				break;
 
 			MSG msg;
@@ -1421,7 +1504,7 @@ Bool CDirectDraw7::initializeRenderingDevice()
 	GLRenderContext* renderContext = new GLRenderContext;
 	m_renderDeviceList[0].renderContext = renderContext;
 
-	renderContext->create(m_window.hWnd, m_window.hDC, formatDescriptor);
+	renderContext->create(m_window.hRenderWnd, m_window.hDC, formatDescriptor);
 
 	DirectDraw::fillPixelFormat(m_window.hDC, 0, &m_display.ddInitialPixelFormat);
 
@@ -1976,8 +2059,7 @@ Bool CDirectDraw7::updateWindowStyles()
 		m_window.dwStyleEx &= ~(WS_EX_APPWINDOW | WS_EX_TOPMOST);
 		m_window.dwStyleEx |= (WS_EX_WINDOWEDGE);
 
-		if (config.window.allowResizement)
-			m_window.dwStyle |= WS_SIZEBOX;
+		// WS_SIZEBOX omitted: game crashes on resize.
 	}
 	else
 	{
@@ -1994,8 +2076,93 @@ Bool CDirectDraw7::updateWindowStyles()
 	::SetWindowLongPtr(m_window.hWnd, GWL_STYLE, m_window.dwStyle); DDrawWinCheckError();
 	::SetWindowLongPtr(m_window.hWnd, GWL_EXSTYLE, m_window.dwStyleEx); DDrawWinCheckError();
 
-	// tell Windows to refresh our window's style
+	// tell Windows to refresh our window's style (apply thinner frame).
 	sendMsgWindowPos(0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+
+	return True;
+}
+
+Bool CDirectDraw7::initializeRenderOverlay()
+{
+	if (m_window.hWnd == NULL)
+		return False;
+
+	if ((m_window.hRenderWnd != NULL) && ::IsWindow(m_window.hRenderWnd))
+		return True;
+
+	const DxEmu::ApplicationInfo& applicationInfo = DxEmu::ApplicationInfo::getInstance();
+	const HINSTANCE hInstance = applicationInfo.hInstance;
+
+	WNDCLASSEXA windowClass = {0};
+	windowClass.cbSize = sizeof(windowClass);
+	windowClass.style = CS_OWNDC | CS_HREDRAW | CS_VREDRAW;
+	windowClass.lpfnWndProc = ::DefWindowProcA;
+	windowClass.hInstance = hInstance;
+	windowClass.hbrBackground = (HBRUSH)::GetStockObject(NULL_BRUSH);
+	windowClass.lpszClassName = "DxEmuRenderOverlay";
+
+	::RegisterClassExA(&windowClass);
+
+	m_window.hRenderWnd = ::CreateWindowExA(
+		WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+		windowClass.lpszClassName,
+		"DxEmu Render Overlay",
+		WS_POPUP,
+		0, 0, 1, 1,
+		m_window.hWnd,
+		NULL,
+		hInstance,
+		NULL);
+
+	if (m_window.hRenderWnd == NULL)
+	{
+		DDrawErrorLog("Cannot create render overlay!");
+		return False;
+	}
+
+	m_window.bOverlayPositioned = FALSE;
+
+	if ((::GetClassLongPtr(m_window.hRenderWnd, GCL_STYLE) & CS_OWNDC) == 0)
+		DDrawErrorLog("Render overlay lacks CS_OWNDC style!");
+
+	::SetLayeredWindowAttributes(m_window.hRenderWnd, 0, 255, LWA_ALPHA);
+
+	return True;
+}
+
+Bool CDirectDraw7::updateRenderOverlay()
+{
+	if ((m_window.hWnd == NULL) || (m_window.hRenderWnd == NULL) || !::IsWindow(m_window.hRenderWnd))
+		return False;
+
+	RECT clientRect = {0};
+	::GetClientRect(m_window.hWnd, &clientRect);
+
+	POINT topLeft = {0, 0};
+	::ClientToScreen(m_window.hWnd, &topLeft);
+
+	const INT width = clientRect.right - clientRect.left;
+	const INT height = clientRect.bottom - clientRect.top;
+	const HWND zOrder = isWindowedMode() ? HWND_TOP : HWND_TOPMOST;
+	const BOOL bTopmost = (zOrder == HWND_TOPMOST);
+
+	// Skip the SetWindowPos call when the overlay already has this geometry.
+	// WM_WINDOWPOSCHANGED arrives often with an unchanged client rectangle.
+	if (m_window.bOverlayPositioned && (m_window.bOverlayTopmost == bTopmost) &&
+		(m_window.rOverlayRect.left == topLeft.x) && (m_window.rOverlayRect.top == topLeft.y) &&
+		(m_window.rOverlayRect.right == topLeft.x + width) && (m_window.rOverlayRect.bottom == topLeft.y + height))
+		return True;
+
+	if (!::SetWindowPos(m_window.hRenderWnd, zOrder, topLeft.x, topLeft.y, width, height,
+		SWP_NOACTIVATE | SWP_SHOWWINDOW))
+		return False;
+
+	m_window.rOverlayRect.left = topLeft.x;
+	m_window.rOverlayRect.top = topLeft.y;
+	m_window.rOverlayRect.right = topLeft.x + width;
+	m_window.rOverlayRect.bottom = topLeft.y + height;
+	m_window.bOverlayTopmost = bTopmost;
+	m_window.bOverlayPositioned = TRUE;
 
 	return True;
 }
@@ -2328,18 +2495,6 @@ LRESULT CALLBACK CDirectDraw7::windowProcedure(HWND hWnd, UINT uMsg, WPARAM wPar
 			hResult = (bProcessed ? 0 : -1);
 			break;
 		}
-		WMCase(WM_SIZE)
-
-			bProcessed = TRUE;
-			hResult = (bProcessed ? 0 : -1);
-			break;
-		}
-		WMCase(WM_SIZING)
-
-			bProcessed = TRUE;
-			hResult = (bProcessed ? TRUE : FALSE);
-			break;
-		}
 		WMCase(WM_MOVE)
 
 			bProcessed = TRUE;
@@ -2350,6 +2505,38 @@ LRESULT CALLBACK CDirectDraw7::windowProcedure(HWND hWnd, UINT uMsg, WPARAM wPar
 
 			bProcessed = TRUE;
 			hResult = (bProcessed ? TRUE : FALSE);
+			break;
+		}
+		WMCase(WM_NCCALCSIZE)
+
+			if (wParam == TRUE)
+			{
+				LPNCCALCSIZE_PARAMS params = reinterpret_cast<LPNCCALCSIZE_PARAMS>(lParam);
+				RECT oldClient = params->rgrc[2];
+				RECT oldWindow = params->rgrc[1];
+				RECT newWindow = params->rgrc[0];
+
+				// Only adjust when the window rect hasn't changed (style-only change).
+				const bool isStyleChange = (newWindow.left == oldWindow.left && newWindow.top == oldWindow.top &&
+				                            newWindow.right == oldWindow.right && newWindow.bottom == oldWindow.bottom);
+
+				if (isStyleChange)
+				{
+					// Let DefWindowProc calculate the new (thinner) client area.
+					hResult = ::DefWindowProc(hWnd, uMsg, wParam, lParam);
+					// Restore the original client size so rendering doesn't break.
+					const INT oldWidth = oldClient.right - oldClient.left;
+					const INT oldHeight = oldClient.bottom - oldClient.top;
+					params->rgrc[0].right = params->rgrc[0].left + oldWidth;
+					params->rgrc[0].bottom = params->rgrc[0].top + oldHeight;
+					bProcessed = TRUE;
+					break;
+				}
+			}
+
+			WndCallDefault();
+			bProcessed = TRUE;
+			hResult = (bProcessed ? 0 : -1);
 			break;
 		}
 		WMCase(WM_WINDOWPOSCHANGING)
@@ -2364,11 +2551,11 @@ LRESULT CALLBACK CDirectDraw7::windowProcedure(HWND hWnd, UINT uMsg, WPARAM wPar
 			}
 			else
 			{
-				if (!config.window.allowMovement)
-					allowMove = False;
+							if (!config.window.allowMovement)
+				allowMove = False;
 
-				if (!config.window.allowResizement)
-					allowSize = False;
+			if (!config.window.allowProgrammaticResize)
+				allowSize = False;
 			}
 
 			if (!allowMove)
@@ -2396,7 +2583,7 @@ LRESULT CALLBACK CDirectDraw7::windowProcedure(HWND hWnd, UINT uMsg, WPARAM wPar
 				if (!config.window.allowMovement)
 					allowMove = False;
 
-				if (!config.window.allowResizement)
+				if (!config.window.allowProgrammaticResize)
 					allowSize = False;
 			}
 
@@ -2412,6 +2599,8 @@ LRESULT CALLBACK CDirectDraw7::windowProcedure(HWND hWnd, UINT uMsg, WPARAM wPar
 
 				directDraw->updateViewport();
 			} else windowPos->flags |= SWP_NOSIZE;
+
+			directDraw->updateRenderOverlay();
 
 			bProcessed = TRUE;
 			hResult = (bProcessed ? 0 : -1);
@@ -2639,9 +2828,10 @@ Bool CDirectDraw7::renderFrame()
 
 	if ((!primarySurface->isSurfaceLocked()) /*&& (primarySurface->hasPixelsChanged())*/)
 	{
-		primarySurface->renderToFramebuffer(0);
-
+		// Hold the render device for the whole frame: one bind and one unbind per frame.
 		acquireRenderDevice(RenderDevice::PrimaryDeviceIndex);
+
+		primarySurface->renderToFramebuffer(0);
 
 		glBegin(GL_POINTS);
 		glVertex2f(m_window.cursor.fPosX, m_window.cursor.fPosY);

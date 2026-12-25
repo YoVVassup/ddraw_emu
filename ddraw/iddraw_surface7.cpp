@@ -1,5 +1,7 @@
 #include <ddraw/iddraw_surface7.hpp>
 
+#include <cstdlib>
+
 #include <ddraw/iddraw7.hpp>
 
 #include <ddraw/iddraw_surface1.hpp>
@@ -34,7 +36,13 @@ CDirectDrawSurface7::CDirectDrawSurface7(CDirectDraw7* directDraw, LPDDSURFACEDE
 	m_directDraw = NULL;
 	m_palette = NULL;
 	m_clipper = NULL;
+	m_wrapperSurface1 = NULL;
+	m_wrapperSurface2 = NULL;
+	m_wrapperSurface3 = NULL;
+	m_wrapperSurface4 = NULL;
 	m_backbuffer = NULL;
+	m_backbufferPrevious = NULL;
+	m_beingDestroyed = FALSE;
 	m_flippingChain = this;
 
 	Utils::eraseMemory(&m_listEntry, sizeof(m_listEntry));
@@ -53,7 +61,9 @@ CDirectDrawSurface7::CDirectDrawSurface7(CDirectDraw7* directDraw, LPDDSURFACEDE
 
 	Utils::eraseMemory(&m_lockInfo, sizeof(m_lockInfo));
 	m_privateData = NULL;
-	
+
+	m_parentObject = parentObject;
+
 	acquireAccess();
 	initializeInternal(reinterpret_cast<LPDIRECTDRAW>(directDraw), lpDDSurfaceDesc2);
 	releaseAccess();
@@ -63,18 +73,23 @@ CDirectDrawSurface7::CDirectDrawSurface7(CDirectDraw7* directDraw, LPDDSURFACEDE
 
 CDirectDrawSurface7::~CDirectDrawSurface7(Void)
 {
+	m_beingDestroyed = TRUE;
+	if (m_directDraw != NULL)
+		m_directDraw->increaseReference();
+
 	DDrawTypeIDestructorProlog(IDirectDrawSurface7);
 
 #if DDRAW_PROXY
 	
 #else
 
-	m_directDraw->removeSurfaceFromList(this);
+	if (!m_directDraw->isDestroying())
+		m_directDraw->removeSurfaceFromList(this);
 	
 	LockMutex(&m_accessLock.csLockGuard);
 
 	if (m_palette != NULL)
-		m_palette->decreaseReference();
+		m_palette->removeAttachment(hasCaps(DDSCAPS_PRIMARYSURFACE));
 
 	if (m_clipper != NULL)
 		m_clipper->decreaseReference();
@@ -111,12 +126,33 @@ CDirectDrawSurface7::~CDirectDrawSurface7(Void)
 
 	#endif // DDRAW_OPENGL
 
-	CDirectDrawSurface7* backbuffer = m_backbuffer;
-	while(backbuffer != NULL)
+	if (hasCaps(DDSCAPS_PRIMARYSURFACE) && !m_directDraw->isDestroying())
 	{
-		backbuffer->decreaseReference();
-		backbuffer = backbuffer->m_backbuffer;
+		CDirectDrawSurface7* backbuffer = m_backbuffer;
+		while (backbuffer != NULL)
+		{
+			CDirectDrawSurface7* next = backbuffer->m_backbuffer;
+			backbuffer->m_backbuffer = NULL;
+			backbuffer->m_backbufferPrevious = NULL;
+			backbuffer->decreaseReference();
+			backbuffer = next;
+		}
+		m_backbuffer = NULL;
 	}
+
+	if (m_backbufferPrevious != NULL)
+	{
+		m_backbufferPrevious->m_backbuffer = m_backbuffer;
+
+		CDirectDrawSurface7* root = m_backbufferPrevious;
+		while (root->m_backbufferPrevious != NULL)
+			root = root->m_backbufferPrevious;
+		if (root->m_backbuffer == this)
+			root->m_backbuffer = m_backbuffer;
+
+		m_backbufferPrevious = NULL;
+	}
+	m_backbuffer = NULL;
 
 	PrivateData* privateData = m_privateData;
 	while (privateData != NULL)
@@ -144,6 +180,17 @@ CDirectDrawSurface7::~CDirectDrawSurface7(Void)
 	UnlockMutex(&m_accessLock.csLockGuard);
 	DeleteMutex(&m_accessLock.csLockGuard);
 
+	if (m_directDraw != NULL && !m_directDraw->isDestroying())
+	{
+		m_directDraw->decreaseReference();
+		m_directDraw->decreaseReference();
+		m_directDraw = NULL;
+	}
+	else if (m_directDraw != NULL && m_directDraw->isDestroying())
+	{
+		m_directDraw = NULL;
+	}
+
 #endif // DDRAW_PROXY
 }
 
@@ -161,6 +208,11 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 	if ((lpDD != NULL) && (lpDDSurfaceDesc2 != NULL))
 	{
 		m_directDraw = reinterpret_cast<CDirectDraw7*>(lpDD);
+		if (m_directDraw != NULL)
+		{
+			DDrawDebugLog("Surface ctor inc DD ref this=%p dd=%p", this, m_directDraw);
+			m_directDraw->increaseReference();
+		}
 		m_ddSurfaceDesc2 = *lpDDSurfaceDesc2;
 
 	#if DDRAW_OPENGL
@@ -288,16 +340,28 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 			}
 			case 16:
 			{
-				framebuffer->glTextureInternalFormat = GL_RGB5_A1;
-				framebuffer->glTextureFormat = GL_BGRA;
-				framebuffer->glTextureType = GL_UNSIGNED_SHORT_1_5_5_5_REV;
+				if ((m_ddSurfaceDesc2.ddpfPixelFormat.dwRBitMask == 0xF800) &&
+					(m_ddSurfaceDesc2.ddpfPixelFormat.dwGBitMask == 0x07E0) &&
+					(m_ddSurfaceDesc2.ddpfPixelFormat.dwBBitMask == 0x001F))
+				{
+					// Standard 16-bit DirectDraw format: R5G6B5.
+					framebuffer->glTextureInternalFormat = GL_RGB8;
+					framebuffer->glTextureFormat = GL_RGB;
+					framebuffer->glTextureType = GL_UNSIGNED_SHORT_5_6_5;
+				}
+				else
+				{
+					framebuffer->glTextureInternalFormat = GL_RGB5_A1;
+					framebuffer->glTextureFormat = GL_BGRA;
+					framebuffer->glTextureType = GL_UNSIGNED_SHORT_1_5_5_5_REV;
+				}
 				break;
 			}
 			case 24:
 			{
 				framebuffer->glTextureInternalFormat = GL_RGB8;
-				framebuffer->glTextureFormat = GL_BGRA;
-				framebuffer->glTextureType = GL_UNSIGNED_BYTE; // GL_UNSIGNED_INT_8_8_8_8_REV
+				framebuffer->glTextureFormat = GL_BGR;
+				framebuffer->glTextureType = GL_UNSIGNED_BYTE;
 				break;
 			}
 			case 32:
@@ -405,6 +469,8 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 				if (previous != NULL)
 					previous->m_backbuffer = backbuffer;
 				else m_backbuffer = backbuffer;
+
+				backbuffer->m_backbufferPrevious = (previous == NULL) ? this : previous;
 
 				previous = backbuffer;
 			}
@@ -517,45 +583,52 @@ HRESULT STDCALL CDirectDrawSurface7::QueryInterface(REFIID riid, LPVOID FAR * pp
 			{
 				case DxEmu::TypeIDirectDrawSurface1:
 				{
-					if ((m_parentObject != NULL) && (m_parentObject->getInterfaceType() == interfaceType))
-						*ppvObject = m_parentObject;
-					else *ppvObject = new CDirectDrawSurface1(m_directDraw, &m_ddSurfaceDesc2, this);
+					if (m_wrapperSurface1 == NULL)
+						m_wrapperSurface1 = new CDirectDrawSurface1(m_directDraw, &m_ddSurfaceDesc2, this);
+					*ppvObject = m_wrapperSurface1;
+					increaseReference();
 					break;
 				}
 				case DxEmu::TypeIDirectDrawSurface2:
 				{
-					if ((m_parentObject != NULL) && (m_parentObject->getInterfaceType() == interfaceType))
-						*ppvObject = m_parentObject;
-					else *ppvObject = new CDirectDrawSurface2(m_directDraw, &m_ddSurfaceDesc2, this);
+					if (m_wrapperSurface2 == NULL)
+						m_wrapperSurface2 = new CDirectDrawSurface2(m_directDraw, &m_ddSurfaceDesc2, this);
+					*ppvObject = m_wrapperSurface2;
+					increaseReference();
 					break;
 				}
 				case DxEmu::TypeIDirectDrawSurface3:
 				{
-					if ((m_parentObject != NULL) && (m_parentObject->getInterfaceType() == interfaceType))
-						*ppvObject = m_parentObject;
-					else *ppvObject = new CDirectDrawSurface3(m_directDraw, &m_ddSurfaceDesc2, this);
+					if (m_wrapperSurface3 == NULL)
+						m_wrapperSurface3 = new CDirectDrawSurface3(m_directDraw, &m_ddSurfaceDesc2, this);
+					*ppvObject = m_wrapperSurface3;
+					increaseReference();
 					break;
 				}
 				case DxEmu::TypeIDirectDrawSurface4:
 				{
-					if ((m_parentObject != NULL) && (m_parentObject->getInterfaceType() == interfaceType))
-						*ppvObject = m_parentObject;
-					else *ppvObject = new CDirectDrawSurface4(m_directDraw, &m_ddSurfaceDesc2, this);
+					if (m_wrapperSurface4 == NULL)
+						m_wrapperSurface4 = new CDirectDrawSurface4(m_directDraw, &m_ddSurfaceDesc2, this);
+					*ppvObject = m_wrapperSurface4;
+					increaseReference();
 					break;
 				}
 				case DxEmu::TypeIDirectDrawSurface7:
 				{
 					*ppvObject = this;
+					increaseReference();
 					break;
 				}
 				case DxEmu::TypeIDirectDrawColorControl:
 				{
 					*ppvObject = new CDirectDrawColorControl(m_directDraw);
+					increaseReference();
 					break;
 				}
 				case DxEmu::TypeIDirectDrawGammaControl:
 				{
 					*ppvObject = new CDirectDrawGammaControl(m_directDraw);
+					increaseReference();
 					break;
 				}
 				default:
@@ -673,6 +746,8 @@ HRESULT STDCALL CDirectDrawSurface7::Blt(LPRECT lpDestRect, LPDIRECTDRAWSURFACE7
 
 	releaseAccess();
 
+	renderFrameIfPrimary();
+
 	hResult = DD_OK;
 #endif // DDRAW_PROXY
 
@@ -756,6 +831,9 @@ HRESULT STDCALL CDirectDrawSurface7::BltFast(DWORD dwX, DWORD dwY, LPDIRECTDRAWS
 		} else hResult = DDERR_UNSUPPORTED;
 		
 		releaseAccess();
+
+		if (hResult == DD_OK)
+			renderFrameIfPrimary();
 		
 	} else hResult = DDERR_INVALIDPARAMS;
 
@@ -914,6 +992,13 @@ HRESULT STDCALL CDirectDrawSurface7::Flip(LPDIRECTDRAWSURFACE7 lpDDSurfaceTarget
 			if (m_flippingChain == NULL)
 				m_flippingChain = this;
 
+			if (m_backbuffer != NULL)
+			{
+				void* tmp = m_ddSurfaceDesc2.lpSurface;
+				m_ddSurfaceDesc2.lpSurface = m_backbuffer->m_ddSurfaceDesc2.lpSurface;
+				m_backbuffer->m_ddSurfaceDesc2.lpSurface = tmp;
+			}
+
 			if (hasCaps(DDSCAPS_PRIMARYSURFACE))
 				m_directDraw->renderFrame();
 
@@ -1012,6 +1097,7 @@ HRESULT STDCALL CDirectDrawSurface7::GetBltStatus(DWORD dwFlags)
 
 HRESULT STDCALL CDirectDrawSurface7::GetCaps(LPDDSCAPS2 lpDDSCaps2)
 {
+	DDrawDebugLog("GetCaps called");
 	DDrawMethodProlog(lpDDSCaps2);
 	DDrawPrepareSurfaceCaps2(lpDDSCaps2);
 
@@ -1052,6 +1138,9 @@ HRESULT STDCALL CDirectDrawSurface7::GetClipper(LPDIRECTDRAWCLIPPER FAR *lplpDDC
 		acquireAccess();
 
 		*lplpDDClipper = reinterpret_cast<LPDIRECTDRAWCLIPPER>(m_clipper);
+
+		if (m_clipper != NULL)
+			m_clipper->increaseReference();
 
 		releaseAccess();
 
@@ -1097,6 +1186,7 @@ HRESULT STDCALL CDirectDrawSurface7::GetColorKey(DWORD dwFlags, LPDDCOLORKEY lpD
 
 HRESULT STDCALL CDirectDrawSurface7::GetDC(HDC FAR *lphDC)
 {
+	DDrawDebugLog("GetDC called");
 	DDrawMethodProlog(lphDC);
 
 	HRESULT hResult;
@@ -1172,6 +1262,9 @@ HRESULT STDCALL CDirectDrawSurface7::GetPalette(LPDIRECTDRAWPALETTE FAR *lplpDDP
 
 		*lplpDDPalette = reinterpret_cast<LPDIRECTDRAWPALETTE>(m_palette);
 
+		if (m_palette != NULL)
+			m_palette->increaseReference();
+
 		releaseAccess();
 
 		hResult = DD_OK;
@@ -1208,6 +1301,7 @@ HRESULT STDCALL CDirectDrawSurface7::GetPixelFormat(LPDDPIXELFORMAT lpDDPixelFor
 
 HRESULT STDCALL CDirectDrawSurface7::GetSurfaceDesc(LPDDSURFACEDESC2 lpDDSurfaceDesc2)
 {
+	DDrawDebugLog("GetSurfaceDesc called");
 	DDrawMethodProlog(lpDDSurfaceDesc2);
 	DDrawPrepareSurfaceDesc2(lpDDSurfaceDesc2);
 
@@ -1237,6 +1331,7 @@ HRESULT STDCALL CDirectDrawSurface7::GetSurfaceDesc(LPDDSURFACEDESC2 lpDDSurface
 
 HRESULT STDCALL CDirectDrawSurface7::Initialize(LPDIRECTDRAW lpDD, LPDDSURFACEDESC2 lpDDSurfaceDesc2)
 {
+	DDrawDebugLog("Initialize called");
 	DDrawMethodProlog(lpDD, lpDDSurfaceDesc2);
 	DDrawPrepareSurfaceDesc2(lpDDSurfaceDesc2);
 
@@ -1251,8 +1346,15 @@ HRESULT STDCALL CDirectDrawSurface7::Initialize(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 
 	acquireAccess();
 
-	CDirectDraw7* directDraw = CDirectDraw7::interfaceCast(reinterpret_cast<LPDIRECTDRAW7>(lpDD));
-	hResult = initializeInternal(reinterpret_cast<LPDIRECTDRAW>(directDraw), lpDDSurfaceDesc2);
+	if (m_directDraw != NULL)
+	{
+		hResult = DDERR_ALREADYINITIALIZED;
+	}
+	else
+	{
+		CDirectDraw7* directDraw = CDirectDraw7::interfaceCast(reinterpret_cast<LPDIRECTDRAW7>(lpDD));
+		hResult = initializeInternal(reinterpret_cast<LPDIRECTDRAW>(directDraw), lpDDSurfaceDesc2);
+	}
 
 	releaseAccess();
 
@@ -1264,6 +1366,7 @@ HRESULT STDCALL CDirectDrawSurface7::Initialize(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 
 HRESULT STDCALL CDirectDrawSurface7::IsLost(Void)
 {
+	DDrawDebugLog("IsLost called");
 	DDrawMethodProlog(0);
 	
 	HRESULT hResult;
@@ -1279,6 +1382,7 @@ HRESULT STDCALL CDirectDrawSurface7::IsLost(Void)
 
 HRESULT STDCALL CDirectDrawSurface7::Lock(LPRECT lpDestRect, LPDDSURFACEDESC2 lpDDSurfaceDesc2, DWORD dwFlags, HANDLE hEvent)
 {
+
 	DDrawMethodProlog(lpDestRect, lpDDSurfaceDesc2, dwFlags, hEvent);
 	DDrawPrepareSurfaceDesc2(lpDDSurfaceDesc2);
 
@@ -1351,6 +1455,7 @@ HRESULT STDCALL CDirectDrawSurface7::ReleaseDC(HDC hDC)
 
 HRESULT STDCALL CDirectDrawSurface7::Restore(Void)
 {
+	DDrawDebugLog("Restore called");
 	DDrawMethodProlog(0);
 
 	HRESULT hResult;
@@ -1378,22 +1483,31 @@ HRESULT STDCALL CDirectDrawSurface7::SetClipper(LPDIRECTDRAWCLIPPER lpDDClipper)
 	hResult = DDrawCallMethod(SetClipper)(lpDDClipper);
 #else
 
+	DDrawDebugLog("SetClipper acquireAccess");
 	acquireAccess();
 
 	CDirectDrawClipper* clipper = reinterpret_cast<CDirectDrawClipper*>(lpDDClipper);
+	DDrawDebugLog("SetClipper clipper=%p m_clipper=%p", clipper, m_clipper);
 
 	if (clipper != m_clipper)
 	{
 		if (m_clipper != NULL)
+		{
+			DDrawDebugLog("SetClipper dec old");
 			m_clipper->decreaseReference();
+		}
 
 		m_clipper = clipper;
 
 		if (m_clipper != NULL)
+		{
+			DDrawDebugLog("SetClipper inc new");
 			m_clipper->increaseReference();
+		}
 	}
 
 	releaseAccess();
+	DDrawDebugLog("SetClipper done");
 	hResult = DD_OK;
 #endif // DDRAW_PROXY
 
@@ -1464,14 +1578,13 @@ HRESULT STDCALL CDirectDrawSurface7::SetPalette(LPDIRECTDRAWPALETTE FAR lpDDPale
 		if (palette != m_palette)
 		{
 			if (m_palette != NULL)
-				m_palette->decreaseReference();
+				m_palette->removeAttachment(hasCaps(DDSCAPS_PRIMARYSURFACE));
 
 			m_palette = palette;
 
 			if (m_palette != NULL)
 			{
-				m_palette->increaseReference();
-				m_palette->m_surface = this;
+				m_palette->addAttachment(hasCaps(DDSCAPS_PRIMARYSURFACE));
 			}
 		}
 
@@ -1518,7 +1631,10 @@ HRESULT STDCALL CDirectDrawSurface7::Unlock(LPRECT lpRect)
 	}
 
 	releaseAccess();
-	
+
+	if (hResult == DD_OK)
+		renderFrameIfPrimary();
+
 #endif // DDRAW_PROXY
 
 	DDrawMethodEpilog(hResult);
@@ -1581,6 +1697,7 @@ HRESULT STDCALL CDirectDrawSurface7::UpdateOverlayZOrder(DWORD dwFlags, LPDIRECT
 
 HRESULT STDCALL CDirectDrawSurface7::GetDDInterface(LPVOID FAR *lplpDD)
 {
+	DDrawDebugLog("GetDDInterface called");
 	DDrawMethodProlog(lplpDD);
 
 	HRESULT hResult;
@@ -1594,6 +1711,7 @@ HRESULT STDCALL CDirectDrawSurface7::GetDDInterface(LPVOID FAR *lplpDD)
 		//acquireAccess();
 
 		*lplpDD = m_directDraw->getInterfacePointer();
+		m_directDraw->increaseReference();
 
 		//releaseAccess();
 
@@ -2004,6 +2122,12 @@ Bool CDirectDrawSurface7::isPrimarySurface() const
 	return (hasCaps(DDSCAPS_PRIMARYSURFACE));
 }
 
+void CDirectDrawSurface7::renderFrameIfPrimary()
+{
+	if (isPrimarySurface() && !hasCaps(DDSCAPS_FLIP))
+		m_directDraw->renderFrame();
+}
+
 Bool CDirectDrawSurface7::isOffscreenSurface() const
 {
 	return (hasCaps(DDSCAPS_OFFSCREENPLAIN));
@@ -2087,38 +2211,30 @@ BOOL CDirectDrawSurface7::unpackColor(DWORD dwColor, Int32f& r, Int32f& g, Int32
 	{
 		// palletized mode
 		assert(False); // TODO:
-	}
-	else
-	{
-		// rgb mode
-		if (dwColor == 0)
-		{
-			// black
-			r = 0.0f;
-			g = 0.0f;
-			b = 0.0f;
-		}
-		else if (dwColor == getColorMask())
-		{
-			// white
-			r = 1.0f;
-			g = 1.0f;
-			b = 1.0f;
-		}
-		else
-		{
-			// other color
-			Int8u rb, gb, bb;
-			DirectDraw::unpackPixel(dwColor, rb, gb, bb, getPixelFormat());
-
-			r = RGBChannelToFloat(rb);
-			g = RGBChannelToFloat(gb);
-			b = RGBChannelToFloat(bb);
-		}
-
-		a = 1.0f;
+		return FALSE;
 	}
 
+	const DDPIXELFORMAT& pf = m_ddSurfaceDesc2.ddpfPixelFormat;
+
+	// Use the same normalized channel values that OpenGL samples from the texture.
+	#define UnpackChannel(Value, Mask) \
+		{ \
+			Value = 0.0f; \
+			if ((Mask) != 0) \
+			{ \
+				const DWORD shift = Utils::bitScan(Mask); \
+				const DWORD bits = (dwColor & (Mask)) >> shift; \
+				const DWORD range = (Mask) >> shift; \
+				Value = Int32f(bits) / Int32f(range); \
+			} \
+		}
+
+	UnpackChannel(r, pf.dwRBitMask);
+	UnpackChannel(g, pf.dwGBitMask);
+	UnpackChannel(b, pf.dwBBitMask);
+	#undef UnpackChannel
+
+	a = 1.0f;
 	return TRUE;
 }
 
@@ -2914,6 +3030,61 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		rDestRect.bottom = rDestRect.top + targetHeight;
 	}
 
+	// Build the list of destination rectangles clipped by the surface clipper (if any).
+	const RECT rSurfaceBounds = {0, 0, LONG(targetWidth), LONG(targetHeight)};
+	RECT rFallbackClipRect = rDestRect;
+	LPRGNDATA lpClipListData = NULL;
+	DWORD dwClipRectCount = 1;
+	RECT* lpClipRects = &rFallbackClipRect;
+
+	if (m_clipper != NULL)
+	{
+		DWORD dwClipListSize = 0;
+		if (SUCCEEDED(m_clipper->GetClipList(NULL, NULL, &dwClipListSize)) && (dwClipListSize >= sizeof(RGNDATAHEADER)))
+		{
+			lpClipListData = static_cast<LPRGNDATA>(std::malloc(dwClipListSize));
+			if (lpClipListData != NULL)
+			{
+				DWORD dwSize = dwClipListSize;
+				if (SUCCEEDED(m_clipper->GetClipList(NULL, lpClipListData, &dwSize)))
+				{
+					dwClipRectCount = lpClipListData->rdh.nCount;
+					lpClipRects = reinterpret_cast<RECT*>(lpClipListData->Buffer);
+				}
+				else
+				{
+					std::free(lpClipListData);
+					lpClipListData = NULL;
+				}
+			}
+		}
+	}
+
+	INT clipOffsetX = 0;
+	INT clipOffsetY = 0;
+	if (isPrimarySurface() && ((m_directDraw->m_window.dwCoopLevelFlags & DDSCL_FULLSCREEN) != DDSCL_FULLSCREEN))
+	{
+		clipOffsetX = -m_directDraw->m_window.backbuffer.iAdjX;
+		clipOffsetY = -m_directDraw->m_window.backbuffer.iAdjY;
+	}
+
+	DWORD dwValidClipCount = 0;
+	for (DWORD i = 0; i < dwClipRectCount; i++)
+	{
+		RECT rClip = lpClipRects[i];
+		::OffsetRect(&rClip, clipOffsetX, clipOffsetY);
+
+		RECT rIntersect;
+		if (!::IntersectRect(&rIntersect, &rClip, &rDestRect))
+			continue;
+
+		if (!::IntersectRect(&rIntersect, &rIntersect, &rSurfaceBounds))
+			continue;
+
+		lpClipRects[dwValidClipCount++] = rIntersect;
+	}
+	dwClipRectCount = dwValidClipCount;
+
 	m_directDraw->acquireRenderDevice();
 
 	glPushAttrib(GL_COLOR_BUFFER_BIT | GL_PIXEL_MODE_BIT | GL_VIEWPORT_BIT | GL_ENABLE_BIT); DDrawGLCheckError();
@@ -2923,11 +3094,17 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		assert(targetFramebuffer->glFramebufferId != 0);
 		glBindFramebufferEXT(GL_DRAW_FRAMEBUFFER_EXT, targetFramebuffer->glFramebufferId); DDrawGLCheckError();
 		glViewport(0, 0, targetWidth, targetHeight); DDrawGLCheckError();
+
+		// The projection in updateViewport() matches the window size. Use the target surface
+		// size while rendering into an offscreen framebuffer.
+		glMatrixMode(GL_PROJECTION); DDrawGLCheckError();
+		glPushMatrix(); DDrawGLCheckError();
+		glLoadIdentity(); DDrawGLCheckError();
+		glOrtho(0, targetWidth, 0, targetHeight, -1.0, 1.0); DDrawGLCheckError();
+		glMatrixMode(GL_MODELVIEW); DDrawGLCheckError();
 	}
 
-#if 1
 	glEnable(GL_SCISSOR_TEST);
-	glScissor(rDestRect.left, rDestRect.top, GetRectWidth(&rDestRect), GetRectHeight(&rDestRect));
 
 	if ((dwFlags & DDBLT_COLORFILL) == DDBLT_COLORFILL)
 	{
@@ -2943,20 +3120,19 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 			a = Int32f(dwColor) / 255;
 		} else unpackColor(dwColor, r, g, b, a);
 
-		//glEnable(GL_SCISSOR_TEST);
-		//glScissor(rDestRect.left, rDestRect.top, GetRectWidth(&rDestRect), GetRectHeight(&rDestRect));
-
 		glClearColor(r, g, b, a);
-		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+		for (DWORD i = 0; i < dwClipRectCount; i++)
+		{
+			const RECT& rClip = lpClipRects[i];
+			glScissor(rClip.left, rClip.top, GetRectWidth(&rClip), GetRectHeight(&rClip));
+			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+		}
 	}
-#endif
 
 	if (sourceSurface != NULL)
 	{
 		//glDisable(GL_SCISSOR_TEST);
-
-		assert(this->m_palette == sourceSurface->m_palette);
-		//assert(this->isPalettized() == sourceSurface->isPalettized());
 
 		Framebuffer* sourceFramebuffer = sourceSurface->getCurrentFramebuffer();
 		GLuint sourceTextureId = sourceFramebuffer->glTextureId;
@@ -2975,7 +3151,10 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 			sourceShaderFlags |= FlagSrcKey;
 
 		if (lpDDDestColorKey != NULL)
-			targetShaderFlags |=  FlagDestKey;
+		{
+			targetShaderFlags |= FlagDestKey;
+		}
+		else targetTextureId = 0; // Avoid sampling the render target (feedback loop).
 
 		if (sourceSurface->isPalettized())
 			sourceShaderFlags |= FlagIndexMode;
@@ -2997,7 +3176,8 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 			DDrawDebugLog("Using shader %s...", shaderInfo->getName());
 
 			shaderProgram = shaderInfo->getGLProgram();
-			assert(shaderProgram->bind());
+			if (!shaderProgram->bind())
+				DDrawErrorLog("Unable to bind surface blit shader!");
 
 			// set texture samplers
 			for (Int32u i = 0; i < GetArrayLength(textureNameList); i++)
@@ -3034,7 +3214,7 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 					colorKey.v[0] = 0.0f;
 					colorKey.v[1] = 0.0f;
 					colorKey.v[2] = 0.0f;
-					colorKey.v[3] = Int32f(dwColorLow);
+					colorKey.v[3] = Int32f(dwColorLow) / 255.0f;
 				} else surface->unpackColor(dwColorLow, colorKey.v[0], colorKey.v[1], colorKey.v[2], colorKey.v[3]);
 
 				shaderProgram->setUniform4f(location, colorKey);
@@ -3044,11 +3224,6 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 			shaderProgram->setUniform1i(shaderInfo->getUniformLocation(ShaderInfo::UniformDestFlags), targetShaderFlags);
 			shaderProgram->setUniform1i(shaderInfo->getUniformLocation(ShaderInfo::UniformSrcFlags), sourceShaderFlags);
 		}
-		else
-		{
-			targetTextureId = 0;
-		}
-
 		const Int32f x1 = Int32f(rDestRect.left);
 		const Int32f y1 = Int32f(rDestRect.top);
 		const Int32f x2 = Int32f(rDestRect.right);
@@ -3114,7 +3289,7 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 			t2 = 1.0f;
 		}
 
-#if 1
+#if 0
 	if (sourceSurface == this)
 	{
 		RECT rCollisionRect;
@@ -3207,15 +3382,35 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		const Int8u* vertexData = reinterpret_cast<const Int8u*>(&vertexArray[0]);
 		const Int8u* texCoordData = (vertexData + (offsetof(Vertex, u)));
 
+		// Destination texture coordinates for the destination color key.
+		const Int32f du1 = Int32f(rDestRect.left) / Int32f(targetWidth);
+		const Int32f dv1 = Int32f(rDestRect.top) / Int32f(targetHeight);
+		const Int32f du2 = Int32f(rDestRect.right) / Int32f(targetWidth);
+		const Int32f dv2 = Int32f(rDestRect.bottom) / Int32f(targetHeight);
+		const Int32f destTexCoordArray[] = {du1, dv1, du2, dv1, du2, dv2, du1, dv2};
+
 		glEnableClientState(GL_VERTEX_ARRAY); DDrawGLCheckError();
 		glEnableClientState(GL_TEXTURE_COORD_ARRAY); DDrawGLCheckError();
 
 		glVertexPointer(3, GL_FLOAT, sizeof(Vertex), vertexData); DDrawGLCheckError();
 		glTexCoordPointer(2, GL_FLOAT, sizeof(Vertex), texCoordData); DDrawGLCheckError();
 
-		glDrawArrays(vertexMode, 0, GetArrayLength(vertexArray)); DDrawGLCheckError();
+		glClientActiveTextureARB(GL_TEXTURE1_ARB); DDrawGLCheckError();
+		glEnableClientState(GL_TEXTURE_COORD_ARRAY); DDrawGLCheckError();
+		glTexCoordPointer(2, GL_FLOAT, 0, destTexCoordArray); DDrawGLCheckError();
+		glClientActiveTextureARB(GL_TEXTURE0_ARB); DDrawGLCheckError();
+
+		for (DWORD i = 0; i < dwClipRectCount; i++)
+		{
+			const RECT& rClip = lpClipRects[i];
+			glScissor(rClip.left, rClip.top, GetRectWidth(&rClip), GetRectHeight(&rClip));
+			glDrawArrays(vertexMode, 0, GetArrayLength(vertexArray)); DDrawGLCheckError();
+		}
 
 		glDisableClientState(GL_TEXTURE_COORD_ARRAY); DDrawGLCheckError();
+		glClientActiveTextureARB(GL_TEXTURE1_ARB); DDrawGLCheckError();
+		glDisableClientState(GL_TEXTURE_COORD_ARRAY); DDrawGLCheckError();
+		glClientActiveTextureARB(GL_TEXTURE0_ARB); DDrawGLCheckError();
 		glDisableClientState(GL_VERTEX_ARRAY); DDrawGLCheckError();
 
 		// unbind textures and fbo
@@ -3239,11 +3434,18 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 	
 	if (!targetIsFront)
 	{
+		glMatrixMode(GL_PROJECTION); DDrawGLCheckError();
+		glPopMatrix(); DDrawGLCheckError();
+		glMatrixMode(GL_MODELVIEW); DDrawGLCheckError();
+
 		glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0); DDrawGLCheckError();
 
 		targetFramebuffer->bRefreshSystemMemory = True;	
 		AtomicInc(&m_dwUniquenessValue);
 	}
+
+	if (lpClipListData != NULL)
+		std::free(lpClipListData);
 
 	glPopAttrib(); DDrawGLCheckError();
 
@@ -3276,33 +3478,30 @@ HRESULT CDirectDrawSurface7::renderToFramebuffer(Int32u framebufferId)
 	else
 	{
 		const CDirectDrawSurface7::Framebuffer* framebuffer = getCurrentFramebuffer();
-		//if (framebuffer->glFramebufferId == 0) // TEMP
-		//	return False;
+		if (framebuffer->glFramebufferId == 0)
+			return False;
 
 		validateVideoMemory();
 
-		m_directDraw->acquireRenderDevice();
+		// The caller (renderFrame) already holds the render device.
 		glPushAttrib(GL_COLOR_BUFFER_BIT | GL_PIXEL_MODE_BIT | GL_VIEWPORT_BIT | GL_ENABLE_BIT); DDrawGLCheckError();
 
 		assert(framebuffer->glFramebufferId != 0);
 		glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, framebuffer->glFramebufferId); DDrawGLCheckError();
 		glBindFramebufferEXT(GL_DRAW_FRAMEBUFFER_EXT, framebufferId); DDrawGLCheckError();
 
-		const Int32u width = getWidth();
+				const Int32u width = getWidth();
 		const Int32u height = getHeight();
 
-		/*glEnable(GL_SCISSOR_TEST);
-		glScissor(0, 0, width, height);*/
-
-		glViewport(0, 0, width, height); DDrawGLCheckError();
+		const Int32u destWidth = m_directDraw->m_window.backbuffer.dwWidth;
+		const Int32u destHeight = m_directDraw->m_window.backbuffer.dwHeight;
+				glViewport(0, 0, destWidth, destHeight); DDrawGLCheckError();
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); DDrawGLCheckError();
 
-		glBlitFramebufferEXT(0, 0, width, height, 0, height, width, 0, GL_COLOR_BUFFER_BIT/* | GL_DEPTH_BUFFER_BIT*/, GL_NEAREST); DDrawGLCheckError();	
+		glBlitFramebufferEXT(0, 0, width, height, 0, destHeight, destWidth, 0, GL_COLOR_BUFFER_BIT/* | GL_DEPTH_BUFFER_BIT*/, GL_NEAREST); DDrawGLCheckError();		
 
 		glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0); DDrawGLCheckError();
 		glPopAttrib(); DDrawGLCheckError();
-
-		m_directDraw->releaseRenderDevice();
 	}
 
 	return True;

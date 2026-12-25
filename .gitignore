@@ -36,7 +36,6 @@ ipch/
 *.caw.user
 
 # Debug/Runtime output
-DxEmu/
 *.log
 *.txt.bak
 

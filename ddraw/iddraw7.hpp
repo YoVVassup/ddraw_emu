@@ -73,6 +73,7 @@ public:
 	static const Int32u DefaultWindowCoord = (1 << 31);
 
 	static CDirectDraw7* getCurrentInstance();
+	Bool isDestroying() const { return m_destroying; }
 
 	Bool insertSurfaceToList(CDirectDrawSurface7* surface);
 	Bool removeSurfaceFromList(CDirectDrawSurface7* surface);
@@ -92,6 +93,8 @@ public:
 	Bool onDisplayModeChange(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP, DWORD dwRefreshRate);
 	
 	Bool updateWindowStyles();
+	Bool initializeRenderOverlay();
+	Bool updateRenderOverlay();
 	Bool updateWindowCaption();
 	Bool setStatusBarText(Int32u partIndex, const Char* text);
 	Bool setStatusBarParts();
@@ -151,7 +154,11 @@ private:
 		BOOL bInitialized;
 		UINT uExpectedMsg;
 		HWND hWnd;
+		HWND hRenderWnd;
 		HDC hDC;
+		BOOL bOverlayPositioned;
+		RECT rOverlayRect; // last geometry applied to the overlay window
+		BOOL bOverlayTopmost;
 		WNDPROC wndProc; // original
 
 		struct StatusBar
@@ -290,6 +297,7 @@ private:
 	} m_surfaceList;
 
 	CDirectDrawSurface7* m_primarySurface;
+	Bool m_destroying;
 	
 	BOOL m_bHasDisplayMode;
 	BOOL m_bHasCooperativeLevel;
@@ -298,6 +306,7 @@ private:
 	DDCAPS_DX7 m_ddHELCaps;
 
 	static CDirectDraw7* m_instance;
+	static WNDPROC s_originalWndProc;
 		
 #endif // DDRAW_PROXY
 

@@ -53,10 +53,10 @@
 //////////////////////////////////////////////////////////////////////////
 
 #if DDRAW_DEBUG && DXEMU_DEBUG
-	#define DDrawDebugLog(Format, ...) DxEmuDebugLog(DirectDraw, Format, __VA_ARGS__)
+	#define DDrawDebugLog(Format, ...) DxEmuDebugLog(DirectDraw, Format, ##__VA_ARGS__)
 	#define DDrawDebugLogObject(Object) DxEmuDebugLogObject(DirectDraw, Object)
 	#define DDrawDebugLogFlags(Type, Flags) DxEmuDebugLogFlags(DirectDraw, Type, Flags)
-	#define DDrawDebugLogCustom(Name, ...) DxEmuDebugLogCustom(DirectDraw, Name, __VA_ARGS__)
+	#define DDrawDebugLogCustom(Name, ...) DxEmuDebugLogCustom(DirectDraw, Name, ##__VA_ARGS__)
 #else
 	#define DDrawDebugLog(...) DxEmuEmptyLine
 	#define DDrawDebugLogObject(...) DxEmuEmptyLine
@@ -64,7 +64,7 @@
 	#define DDrawDebugLogCustom(...) DxEmuEmptyLine
 #endif // DDRAW_DEBUG
 
-#define DDrawErrorLog(Format, ...) DDrawDebugLog("Error: "Format, __VA_ARGS__)
+#define DDrawErrorLog(Format, ...) DxEmu::debugLog("DirectDraw", "Error: " Format, ##__VA_ARGS__)
 
 //////////////////////////////////////////////////////////////////////////
 
@@ -272,8 +272,8 @@ namespace DirectDraw
 		static Void removeClassPointer(Type lpClassPointer);
 
 	#define DDrawImplementPointerTables(Type, Class, MaxPointers) \
-		Type g_classPointers[MaxPointers]; \
-		Type FAR g_interfacePointers[MaxPointers]; \
+		static Type g_classPointers[MaxPointers]; \
+		static Type FAR g_interfacePointers[MaxPointers]; \
 		\
 		Void Class::initPointerTables() \
 		{ \

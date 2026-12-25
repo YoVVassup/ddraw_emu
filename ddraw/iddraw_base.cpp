@@ -4,15 +4,23 @@
 
 CDDrawBaseClass::CDDrawBaseClass()
 {
-
+	for (Int32u i = 0; i < MaxInterfaceWrappers; i++)
+		m_interfaceWrappers[i] = NULL;
 }
 
 CDDrawBaseClass::~CDDrawBaseClass()
 {
-
+	// Wrappers share the core object's reference count. The core owns them
+	// and deletes them here, after the derived core destructor has finished.
+	for (Int32u i = 0; i < MaxInterfaceWrappers; i++)
+	{
+		CDDrawBaseClass* wrapper = m_interfaceWrappers[i];
+		m_interfaceWrappers[i] = NULL;
+		delete wrapper;
+	}
 }
 
-Bool CDDrawBaseClass::hasSurfaceDesc2() const
+BOOL CDDrawBaseClass::hasSurfaceDesc2() const
 {
 	if (m_interfaceType < DxEmu::TypeIDirectDraw4)
 		return False;
@@ -23,12 +31,41 @@ Bool CDDrawBaseClass::hasSurfaceDesc2() const
 	return True;
 }
 
-Bool CDDrawBaseClass::hasSurfaceCaps2() const
+BOOL CDDrawBaseClass::hasSurfaceCaps2() const
 {
 	return hasSurfaceDesc2();
 }
 
-Bool CDDrawBaseClass::hasSurfaceLockRect() const
+BOOL CDDrawBaseClass::hasSurfaceLockRect() const
 {
 	return hasSurfaceDesc2();
+}
+
+CDDrawBaseClass* CDDrawBaseClass::findInterfaceWrapper(DxEmu::InterfaceType interfaceType) const
+{
+	for (Int32u i = 0; i < MaxInterfaceWrappers; i++)
+	{
+		CDDrawBaseClass* wrapper = m_interfaceWrappers[i];
+		if ((wrapper != NULL) && (wrapper->getInterfaceType() == interfaceType))
+			return wrapper;
+	}
+
+	return NULL;
+}
+
+Void CDDrawBaseClass::addInterfaceWrapper(CDDrawBaseClass* wrapper)
+{
+	if (wrapper == NULL)
+		return;
+
+	for (Int32u i = 0; i < MaxInterfaceWrappers; i++)
+	{
+		if (m_interfaceWrappers[i] == NULL)
+		{
+			m_interfaceWrappers[i] = wrapper;
+			return;
+		}
+	}
+
+	DDrawErrorLog("Too many DirectDraw interface wrappers!");
 }

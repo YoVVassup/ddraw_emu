@@ -60,26 +60,164 @@ Build with exactly one rendering backend enabled via defines in `ddraw/ddraw_com
 ## Building
 
 ### Requirements
-- **Visual Studio 2010** or compatible C++ toolchain
-- **DirectX 7/8 SDK** (included in `3rdparty/`)
-- **CMFramework** (external dependency, expected at `../CMFramework/`)
-- **GLBind** (external dependency, expected at `../GLBind/`)
-- **Windows SDK** for Win32 APIs
+- **MinGW-w64 i686** (from MSYS2, `C:\msys64\mingw32`) or **Visual Studio 2010+**
+- **DirectX 7/8 headers** (included in `3rdparty/`)
+- Windows SDK for Win32 APIs
 
-### Build Steps
+External libraries `CMFramework` and `GLBind` are no longer needed. Their
+replacements are in the repository: `dxemu/` (types, config, logging, COM base)
+and `3rdparty/GL/glbind.h` + `3rdparty/glbind.cpp` (OpenGL extension loader).
 
-1. Open `dxEmu.sln` in Visual Studio
-2. Select configuration:
-   - **Debug**: Outputs to `D:\Games\BS\`
-   - **Release**: Outputs to `D:\Games\State of War\`
-3. Build solution (F7 or Build menu)
+### Build Steps (MinGW-w64, verified)
+
+1. Install MSYS2 with the `mingw-w64-i686-gcc` package (`C:\msys64\mingw32`).
+2. Run `./build.sh release` (or `./build.sh debug`) in the repository root.
+3. The DLL is written to `bin/mingw/Release/ddraw.dll` (or `bin/mingw/Debug/ddraw.dll`).
+   MinGW outputs are kept separate from MSVC outputs (`bin/Release` and `bin/Debug`).
+
+### Build Steps (Visual Studio 2026, verified)
+
+1. Open `dxEmu.sln` in Visual Studio (platform toolset `v145` is set in the project).
+2. Select **Release|Win32** (Debug|Win32 is also configured).
+3. Build the solution. The DLL is written to `bin\Release\ddraw.dll`.
+
+Command line: `MSBuild.exe dxEmu.sln /p:Configuration=Release /p:Platform=Win32 /m`
+
+### Build Steps (CLion, verified)
+
+1. Open the repository folder in CLion. CLion reads `CMakeLists.txt`.
+2. Select a 32-bit toolchain: MinGW-w64 i686 (`C:\msys64\mingw32`) or Visual Studio x86.
+3. Build **Release**. Result: `bin\Release\ddraw.dll` for MSVC, or `bin\mingw\Release\ddraw.dll` for MinGW.
+   Debug builds go to `bin\Debug\ddraw.dll` or `bin\mingw\Debug\ddraw.dll`.
+
+With the Visual Studio generator, CMake selects the `Win32` platform automatically.
+With Ninja and MSVC, select the x86 toolchain architecture in CLion.
+The MSVC CMake build uses the static runtime (`/MT`), like the `.vcxproj` build.
+
+Delay-loading of `user32`, `gdi32`, `gdiplus` and `opengl32` is kept as in the
+original project configuration. Removing it was tried while investigating a
+reported MSVC `LoadLibrary` hang, but the hang did not reproduce with
+delay-loading enabled, so the removal was reverted and is not a confirmed fix.
+
+### Smoke test
+
+The CMake build also creates `ddraw_smoke_test`. It loads `ddraw.dll`, checks the
+exports and calls `DirectDrawCreateEx` with `IID_IDirectDraw7` (no game needed).
+
+```
+cmake --build Build/cmake-mingw
+ctest --test-dir Build/cmake-mingw --output-on-failure
+
+cmake --build Build/cmake-msvc --config Release
+ctest --test-dir Build/cmake-msvc -C Release --output-on-failure
+```
+
+Manual run from the repository root: `ddraw_smoke_test.exe bin\Release\ddraw.dll`
+for MSVC, or `ddraw_smoke_test.exe bin\mingw\Release\ddraw.dll` for MinGW
+(the executable is in your CMake build folder).
+
+On Git Bash, running a test executable through `cmd /c` can hang because Git
+Bash rewrites `/c`. Run tests directly, or set `MSYS2_ARG_CONV_EXCL='*'` when
+using `cmd /c`. Without this, `cmd` opens an interactive shell and waits for
+input, which looks like a load hang.
+
+### Visual regression test
+
+The test compares the game's rendered menu against a reference capture. It requires
+a real installation of Command & Conquer: Yuri's Revenge (Steam version) and the
+original `ddraw.dll`. The test directory contains Yuri's Revenge, not Red Alert 2.
+Installations that use DDrawCompat are not supported, because dxemu is
+incompatible with DDrawCompat.
+
+Environment variables:
+
+- `RA2_GAME_DIR` (or `GAME_DIR`): path to the game directory (the folder that
+  contains `gamemd.exe` or `game.exe`). Required.
+- The game directory must contain either `ddraw.dll.original` (preferred) or an
+  unmodified `ddraw.dll` that differs from the test build. If neither is present,
+  the test skips cleanly (exit code 0) so it is safe to run in CI.
+
+Run:
+
+```
+RA2_GAME_DIR="D:/SteamLibrary/steamapps/common/Command & Conquer Red Alert II"   tests/run_visual_regression.sh
+```
+
+The script builds the test, installs the test DLL, runs the game windowed at
+800x600, captures the client area, and restores the original DLL. If the game
+directory or original DLL is missing, the test prints a `SKIP:` line and exits 0.
 
 ### Output
-- `ddraw.dll` (32-bit): Drop into game directory or system folder
-- `ddraw.lib`: Import library for linking
-- `ddraw.pdb`: Debug symbols
+- `ddraw.dll` (32-bit): Drop into the game directory (same folder as the game `.exe`)
+- `dxemu.ini` (optional): Config file loaded from the current working directory
+- Runtime data: `./DxEmu/` is relative to the game's current working directory. DxEmu creates `./DxEmu/Logs/` and `./DxEmu/Shaders/` automatically and writes logs to `./DxEmu/Logs/ddraw.log`.
 
-**Note**: Output paths are hardcoded in `.vcxproj` and target specific game directories. Modify `OutDir` property to change deployment location.
+### Config file (`dxemu.ini`)
+
+DxEmu reads `dxemu.ini` from the current working directory in `DllMain` (usually the game folder). Missing files and missing keys use the defaults below. An example with all supported keys:
+
+```ini
+[application]
+forceSingleCore=0
+debug=0
+
+[window]
+forceWindowed=0
+forceFullscreen=0
+forceGeometry=0
+allowProgrammaticResize=1
+allowMovement=1
+multiMonitor=0
+forcedWidth=0
+forcedHeight=0
+forcedBpp=0
+forcedXPos=0
+forcedYPos=0
+
+[texture]
+minFilter=0
+magFilter=0
+maxAnisotropy=0
+
+[directDraw]
+surfaceSnapshots=0
+surfaceBorder=0
+```
+
+Format rules:
+- Sections use `[name]`, keys use `key=value`; spaces around names and values are trimmed.
+- Empty lines and lines starting with `;` or `#` are ignored.
+- Section and key names are case-insensitive. Unknown sections and keys are ignored.
+- Boolean values accept `1`, `true`, `yes` and `on` (case-insensitive) as enabled. Any other value is disabled.
+- Integer keys use decimal `atoi` parsing. `surfaceSnapshots` uses `strtoul(value, NULL, 0)`, so decimal and `0x` hex bitmasks work.
+- Invalid numbers become `0`; values are not range-checked.
+
+| Section / key | Default | Meaning |
+|---|---:|---|
+| `[application] forceSingleCore` | `0` | Restricts the process to one CPU core with `SetProcessAffinityMask`. |
+| `[application] debug` | `0` | Stored debug flag. The menu/status-bar UI branch is disabled when `DDRAW_INGAME_RENDER=1` (the default build). |
+| `[window] forceWindowed` | `0` | Forces windowed mode. Disables fullscreen display-mode changes. |
+| `[window] forceFullscreen` | `0` | Forces fullscreen mode when the game asks for normal cooperative level. `forceWindowed` has priority. |
+| `[window] forceGeometry` | `0` | Uses `forcedXPos`, `forcedYPos`, `forcedWidth` and `forcedHeight` for the client area. |
+| `[window] allowProgrammaticResize` | `1` | Gates programmatic resize (SetWindowPos). User resize via the window border is always blocked (WS_SIZEBOX removed), regardless of this flag. Set to `0` for games that crash on resize (e.g. Yuri's Revenge). |
+| `[window] allowMovement` | `1` | Allows moving the game window. |
+| `[window] multiMonitor` | `0` | Uses virtual-screen dimensions (all monitors) instead of the primary screen for automatic fullscreen size. |
+| `[window] forcedWidth`, `forcedHeight` | `0` | Forced width and height in pixels when `forceGeometry=1`. |
+| `[window] forcedBpp` | `0` | Forced colour depth when nonzero; `0` keeps the requested or current depth. |
+| `[window] forcedXPos`, `forcedYPos` | `0` | Forced client-area position in pixels when `forceGeometry=1`. |
+| `[texture] minFilter`, `magFilter` | `0` | `0` selects `GL_NEAREST`; any nonzero value selects `GL_LINEAR`. |
+| `[texture] maxAnisotropy` | `0` | `0` disables anisotropic filtering; a nonzero value is clamped to the driver maximum. |
+| `[directDraw] surfaceSnapshots` | `0` | Debug-build bitmask: `1` = save on surface update, `2` = before unlock/blit, `4` = after blit. Saves BMP files to `./DxEmu/SurfaceSnapshots/<instance>/`. Ignored in release builds. |
+| `[directDraw] surfaceBorder` | `0` | Debug-build shader border inset in pixels for the `SrcBorder` uniform. |
+
+### Shaders (`./DxEmu/Shaders/`)
+
+`DXEMU_PATH_DDRAW_SHADER` points to `./DxEmu/Shaders/`, relative to the game's current working directory. DxEmu checks these files before its built-in shader resources:
+
+- `./DxEmu/Shaders/surface_blit_shader.vert`
+- `./DxEmu/Shaders/surface_blit_shader.frag`
+
+If a file exists, DxEmu loads and compiles it, which allows shader changes without rebuilding `ddraw.dll`. If a file is missing, DxEmu loads the shader from its embedded resource and writes it to this path for later inspection or editing. DxEmu creates `./DxEmu/Shaders/` automatically. If the file cannot be created or written, DxEmu logs an error and uses the shader from its embedded resource.
 
 ## Installation
 
@@ -87,18 +225,23 @@ Build with exactly one rendering backend enabled via defines in `ddraw/ddraw_com
 2. Run the game normally
 3. DxEmu will intercept DirectDraw calls and translate them to OpenGL
 
-### Debugging
+### Debugging and `./DxEmu/Logs/`
 
-Enable debug output in `ddraw/ddraw_common.hpp`:
-```cpp
-#define DDRAW_DEBUG 1
-#define DXEMU_DEBUG_TO_FILE 1
-```
+Build a debug DLL with `./build.sh debug` (or CMake `Debug`) to enable `DDRAW_DEBUG`/`DXEMU_DEBUG` and the verbose `DDrawDebugLog`/`DInputDebugLog` messages. `DDrawErrorLog` and GLBind diagnostics are available in both debug and release builds.
 
-Debug artifacts written to `./DxEmu/` (relative to game executable):
-- `Logs/`: API call logs and errors
-- `SurfaceSnapshots/`: Surface bitmap dumps for visual debugging
-- `Shaders/`: Compiled shader source code
+Runtime log behaviour:
+- `DxEmu::debugLog` sends every line to `OutputDebugStringA` with a `[DirectDraw]`, `[DxEmu]`, `[OpenGL]`-style prefix.
+- The same lines are written automatically to `./DxEmu/Logs/ddraw.log`, relative to the game's current working directory.
+- DxEmu creates `./DxEmu/`, `./DxEmu/Logs/` and `./DxEmu/Shaders/` automatically. The log file is recreated at the start of each process run and each line is written immediately.
+- The game's own `OutputDebugStringA` output is captured by the IAT hook, forwarded with the `[$DebugOutput ...]` prefix, and also saved to `ddraw.log`.
+- No environment variable or config key is needed. If `ddraw.log` cannot be created (for example, the working directory is read-only), logging continues through `OutputDebugStringA` only.
+
+To debug through these logs:
+1. Build `Debug` (for verbose API logs) or `Release` (startup, errors, GLBind diagnostics and captured game output) and run the game.
+2. Open `./DxEmu/Logs/ddraw.log` in the game's working directory. You can also attach a debugger (Visual Studio **Debug > Attach to Process**, WinDbg) or run Sysinternals **DebugView** to see `OutputDebugStringA` lines live.
+3. Filter for `[DirectDraw]`, `[DxEmu]`, `[$DebugOutput ...]` or `$OpenGL` to find API calls, errors and messages from the game.
+4. If the log file is missing, check that the game's working directory is writable; logging does not stop the game when the file cannot be opened.
+5. For visual issues, enable `surfaceSnapshots` in `dxemu.ini` (debug build) and inspect `./DxEmu/SurfaceSnapshots/`. For shader issues, inspect or edit files in `./DxEmu/Shaders/` as described above.
 
 ## Implementation Details
 
@@ -149,10 +292,11 @@ For contributing to DxEmu, see `.github/copilot-instructions.md` for architectur
 4. Wrap rendering-specific logic in `#if DDRAW_OPENGL` blocks
 
 ### Debugging Rendering Issues
-1. Enable debug snapshots: Set `DXEMU_DEBUG_TO_FILE=1` in `dxemu_common.hpp`
-2. Check surface dumps: Look in `./DxEmu/SurfaceSnapshots/`
-3. Search logs: Find API calls and errors in `./DxEmu/Logs/`
-4. Test with specific game from `TODO.txt` list
+1. Build the debug DLL (`./build.sh debug`) and run the game; verbose API logs and errors go to `OutputDebugStringA` and to `./DxEmu/Logs/ddraw.log` automatically.
+2. Read `./DxEmu/Logs/ddraw.log` to inspect API traces, errors and captured game `OutputDebugStringA` output. The folder and file are created automatically.
+3. Enable `surfaceSnapshots` in `dxemu.ini` (debug build) and inspect `./DxEmu/SurfaceSnapshots/`.
+4. Inspect or edit `./DxEmu/Shaders/surface_blit_shader.vert` and `.frag`; DxEmu creates `./DxEmu/Shaders/` automatically.
+5. Test with a specific game from `TODO.txt` list.
 
 ## Performance
 
@@ -161,6 +305,16 @@ For contributing to DxEmu, see `.github/copilot-instructions.md` for architectur
 - **Memory**: Minimal overhead; surfaces allocated on first use
 
 SSE2 instructions used for optimized pixel operations (`EnableEnhancedInstructionSet=StreamingSIMDExtensions2`).
+
+## Resize blocking
+
+User resize via the window border is always blocked: `WS_SIZEBOX` is removed from the window style, so no resize cursor appears and the border is not draggable. Programmatic resize (`SetWindowPos` with a new size) is gated by `allowProgrammaticResize` in `dxemu.ini` (default `1`). Set `allowProgrammaticResize=0` for games that crash on resize (e.g. Yuri's Revenge).
+
+When the window style changes (via `SWP_FRAMECHANGED`), `WM_NCCALCSIZE` is handled to preserve the original client area: `DefWindowProc` calculates the new (thinner) frame, then the client size is restored from `rgrc[2]`. This keeps rendering from breaking (`SurfaceBlit`), while applying the thinner border.
+
+## Per-game configuration notes
+
+- **Yuri's Revenge** (Command & Conquer: Yuri's Revenge): requires `allowProgrammaticResize=0` in `dxemu.ini`. The game crashes when the window is resized. Other games can leave the default (`allowProgrammaticResize=1`).
 
 ## License
 

@@ -22,7 +22,6 @@ CDirectDrawSurface4::CDirectDrawSurface4(CDirectDraw7* directDraw, LPDDSURFACEDE
 	else
 	{
 		m_childObject = childObject;
-		m_childObject->increaseCallCounter();
 	}
 }
 

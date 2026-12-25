@@ -11,6 +11,10 @@
 class CDirectDraw7;
 class CDirectDrawPalette;
 class CDirectDrawClipper;
+class CDirectDrawSurface1;
+class CDirectDrawSurface2;
+class CDirectDrawSurface3;
+class CDirectDrawSurface4;
 
 class CDirectDrawSurface7 : DDrawIntefaceInheritance2(DirectDrawSurface7)
 {
@@ -144,6 +148,8 @@ public:
 	Bool validateSystemMemory(); // used to update Bitmap, in Lock and GetDC calls
 	Bool validateVideoMemory();
 
+	void renderFrameIfPrimary();
+
 	HRESULT renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFACE7 lpDDSrcSurface, LPRECT lpSrcRect, DWORD dwFlags, LPDDBLTFX lpDDBltFx);
 	HRESULT renderToFramebuffer(Int32u framebufferId);
 
@@ -177,7 +183,14 @@ private:
 	CDirectDraw7* m_directDraw;
 	CDirectDrawPalette* m_palette;
 	CDirectDrawClipper* m_clipper;
+	CDirectDrawSurface1* m_wrapperSurface1;
+	CDirectDrawSurface2* m_wrapperSurface2;
+	CDirectDrawSurface3* m_wrapperSurface3;
+	CDirectDrawSurface4* m_wrapperSurface4;
 	CDirectDrawSurface7* m_backbuffer;
+	CDirectDrawSurface7* m_backbufferPrevious;
+	Bool m_beingDestroyed;
+	Bool m_ownsBackbuffers;
 	CDirectDrawSurface7* m_flippingChain;
 
 	struct ListEntry
@@ -256,7 +269,6 @@ private:
 #endif // DDRAW_PROXY
 
 	CDDrawBaseClass* m_parentObject;
-	/*volatile*/ Void* m_sourceAddress;
 
 	friend class CDirectDraw7;
 	friend class CDirectDrawSurface1;

@@ -6,15 +6,14 @@
 // http://msdn.microsoft.com/en-us/library/windows/desktop/gg426132%28v=vs.85%29.aspx
 
 class CDirectDraw7;
-class CDirectDrawSurface7;
 
 class CDirectDrawClipper : DDrawIntefaceInheritance2(DirectDrawClipper)
 {
 public:
 #if DDRAW_PROXY
-	CDirectDrawClipper(LPDIRECTDRAWCLIPPER lpDDClipper, CDDrawBaseClass* parentObject = NULL);
+	CDirectDrawClipper(LPDIRECTDRAWCLIPPER lpDDClipper);
 #else
-	CDirectDrawClipper(CDirectDraw7* directDraw, CDDrawBaseClass* parentObject = NULL);
+	CDirectDrawClipper(CDirectDraw7* directDraw);
 #endif // DDRAW_PROXY
 
 	virtual ~CDirectDrawClipper(Void);
@@ -39,7 +38,6 @@ public:
 #endif // DDRAW_PROXY
 
 	HRESULT initializeInternal(LPDIRECTDRAW lpDD, DWORD dwFlags);
-	CDirectDrawClipper* FAR getInterfacePointer() {return this;} // there are no parents!
 
 	DDrawDeclarePointerTables(LPDIRECTDRAWCLIPPER);
 
@@ -47,13 +45,9 @@ private:
 #if DDRAW_PROXY
 	LPDIRECTDRAWCLIPPER FAR m_iddrawClipper;
 #else
-	CDirectDraw7* m_directDraw;
-	CDirectDrawSurface7* m_surface;
 	HWND m_hWnd;
+	LPRGNDATA m_lpClipList;
+	DWORD m_dwClipListSize;
+	BOOL m_bChanged;
 #endif // DDRAW_PROXY
-
-	CDDrawBaseClass* m_parentObject;
-	/*volatile*/ Void* m_sourceAddress;
-
-	friend class CDirectDrawSurface7;
 };

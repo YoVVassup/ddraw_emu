@@ -1,0 +1,4326 @@
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#include <DirectX7/include/ddraw.h>
+
+#include "test_temp_dir.hpp"
+
+typedef HRESULT (WINAPI *DirectDrawCreateProc)(GUID FAR*, LPDIRECTDRAW FAR*, IUnknown FAR*);
+typedef HRESULT (WINAPI *DirectDrawCreateExProc)(LPVOID, LPVOID*, REFIID, IUnknown FAR*);
+
+static int testGetPaletteAddRef(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeGetPaletteAddRefWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL)
+    {
+        UnregisterClassA(windowClassName, hInstance);
+        return 1;
+    }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surface = NULL;
+    IDirectDrawPalette* palette = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+
+        if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL) break;
+        if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT, NULL, &palette, NULL)) || palette == NULL) break;
+        if (FAILED(surface->SetPalette(palette))) break;
+
+        IDirectDrawPalette* p1 = NULL;
+        IDirectDrawPalette* p2 = NULL;
+        if (FAILED(surface->GetPalette(&p1)) || p1 == NULL) break;
+        if (FAILED(surface->GetPalette(&p2)) || p2 == NULL) break;
+
+        // Both should point to the same palette.
+        if (p1 != p2) break;
+
+        // Teardown: release GetPalette refs, then surface, palette, dd7.
+        if (p2->Release() != 3) break;
+        if (p1->Release() != 2) break;
+        p1 = NULL;
+        p2 = NULL;
+
+        if (surface->Release() != 0) break;
+        surface = NULL;
+        if (palette->Release() != 0) break;
+        palette = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (surface != NULL) surface->Release();
+    if (palette != NULL) palette->Release();
+    if (dd7 != NULL) dd7->Release();
+
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testPaletteSurfaceAttachment(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokePaletteAttachmentWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    // Phase 1: release the palette before the surface.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "phase1", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL)
+        {
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* surface = NULL;
+        IDirectDrawPalette* palette = NULL;
+
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL)
+        {
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+
+        if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL)
+        {
+            dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT, NULL, &palette, NULL)) || palette == NULL)
+        {
+            surface->Release();
+            dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        if (FAILED(surface->SetPalette(palette)))
+        {
+            palette->Release();
+            surface->Release();
+            dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        if (palette->Release() != 1)
+        {
+            fprintf(stderr, "FAIL: attached palette first Release count mismatch\n");
+            surface->Release();
+            dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        palette = NULL;
+
+        if (surface->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: attached palette surface did not destroy\n");
+            dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        surface = NULL;
+
+        if (dd7->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: attached palette DirectDraw did not destroy\n");
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        dd7 = NULL;
+
+        DestroyWindow(hWnd);
+    }
+
+    // Phase 2: release the surface before the palette.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "phase2", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL)
+        {
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* surface = NULL;
+        IDirectDrawPalette* palette = NULL;
+
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL)
+        {
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+
+        if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL)
+        {
+            dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT, NULL, &palette, NULL)) || palette == NULL)
+        {
+            surface->Release();
+            dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        if (FAILED(surface->SetPalette(palette)))
+        {
+            palette->Release();
+            surface->Release();
+            dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        if (surface->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: attached palette surface first Release count mismatch\n");
+            palette->Release();
+            dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        surface = NULL;
+
+        if (palette->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: attached palette did not destroy\n");
+            dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        palette = NULL;
+
+        if (dd7->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: attached palette DirectDraw did not destroy\n");
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        dd7 = NULL;
+
+        DestroyWindow(hWnd);
+    }
+
+    UnregisterClassA(windowClassName, hInstance);
+    return 0;
+}
+
+static int testClipperSurfaceAttachment(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeClipperAttachmentWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    struct Scenario
+    {
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* surface = NULL;
+        IDirectDrawClipper* clipper = NULL;
+    };
+
+    auto releaseScenario = [&](Scenario& s)
+    {
+        if (s.clipper != NULL) { s.clipper->Release(); s.clipper = NULL; }
+        if (s.surface != NULL) { s.surface->Release(); s.surface = NULL; }
+        if (s.dd7 != NULL) { s.dd7->Release(); s.dd7 = NULL; }
+    };
+
+    auto createScenario = [&](HWND hWnd, Scenario& s) -> int
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&s.dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || s.dd7 == NULL)
+            return 1;
+        s.dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+
+        if (FAILED(s.dd7->CreateSurface(&desc, &s.surface, NULL)) || s.surface == NULL)
+        {
+            releaseScenario(s);
+            return 1;
+        }
+
+        if (FAILED(s.dd7->CreateClipper(0, &s.clipper, NULL)) || s.clipper == NULL)
+        {
+            releaseScenario(s);
+            return 1;
+        }
+
+        if (FAILED(s.surface->SetClipper(s.clipper)))
+        {
+            releaseScenario(s);
+            return 1;
+        }
+
+        return 0;
+    };
+
+    // Phase 1: release the clipper before the surface.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "phase1", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL)
+        {
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        Scenario s;
+        if (createScenario(hWnd, s) != 0)
+        {
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        if (s.clipper->Release() != 1)
+        {
+            fprintf(stderr, "FAIL: attached clipper first Release count mismatch\n");
+            s.surface->Release();
+            s.dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.clipper = NULL;
+
+        if (s.surface->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: attached clipper surface did not destroy\n");
+            s.dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.surface = NULL;
+
+        if (s.dd7->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: attached clipper DirectDraw did not destroy\n");
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.dd7 = NULL;
+
+        DestroyWindow(hWnd);
+    }
+
+    // Phase 2: release the surface before the clipper.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "phase2", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL)
+        {
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        Scenario s;
+        if (createScenario(hWnd, s) != 0)
+        {
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        if (s.surface->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: attached clipper surface first Release count mismatch\n");
+            s.clipper->Release();
+            s.dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.surface = NULL;
+
+        if (s.clipper->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: attached clipper did not destroy\n");
+            s.dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.clipper = NULL;
+
+        if (s.dd7->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: attached clipper DirectDraw did not destroy\n");
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.dd7 = NULL;
+
+        DestroyWindow(hWnd);
+    }
+
+    // Phase 3: release DirectDraw before the clipper.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "phase3", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL)
+        {
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        Scenario s;
+        if (createScenario(hWnd, s) != 0)
+        {
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        if (s.dd7->Release() != 1)
+        {
+            fprintf(stderr, "FAIL: attached clipper DirectDraw did not stay alive for surface\n");
+            s.surface->Release();
+            s.clipper->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.dd7 = NULL;
+
+        if (s.surface->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: attached clipper surface did not destroy\n");
+            s.clipper->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.surface = NULL;
+
+        if (s.clipper->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: attached clipper did not destroy after DirectDraw\n");
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.clipper = NULL;
+
+        DestroyWindow(hWnd);
+    }
+
+    UnregisterClassA(windowClassName, hInstance);
+    return 0;
+}
+
+static int testSurfacePaletteAndClipperAttachment(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeSurfaceAttachmentsWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    struct Scenario
+    {
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* surface = NULL;
+        IDirectDrawPalette* palette = NULL;
+        IDirectDrawClipper* clipper = NULL;
+    };
+
+    auto releaseScenario = [&](Scenario& s)
+    {
+        if (s.clipper != NULL) { s.clipper->Release(); s.clipper = NULL; }
+        if (s.palette != NULL) { s.palette->Release(); s.palette = NULL; }
+        if (s.surface != NULL) { s.surface->Release(); s.surface = NULL; }
+        if (s.dd7 != NULL) { s.dd7->Release(); s.dd7 = NULL; }
+    };
+
+    auto createScenario = [&](HWND hWnd, Scenario& s) -> int
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&s.dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || s.dd7 == NULL)
+            return 1;
+        s.dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+
+        if (FAILED(s.dd7->CreateSurface(&desc, &s.surface, NULL)) || s.surface == NULL)
+        {
+            releaseScenario(s);
+            return 1;
+        }
+
+        if (FAILED(s.dd7->CreatePalette(DDPCAPS_8BIT, NULL, &s.palette, NULL)) || s.palette == NULL)
+        {
+            releaseScenario(s);
+            return 1;
+        }
+
+        if (FAILED(s.dd7->CreateClipper(0, &s.clipper, NULL)) || s.clipper == NULL)
+        {
+            releaseScenario(s);
+            return 1;
+        }
+
+        if (FAILED(s.surface->SetPalette(s.palette)) || FAILED(s.surface->SetClipper(s.clipper)))
+        {
+            releaseScenario(s);
+            return 1;
+        }
+
+        return 0;
+    };
+
+    // Phase 1: release palette and clipper before the surface.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "phase1", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL)
+        {
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        Scenario s;
+        if (createScenario(hWnd, s) != 0)
+        {
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        if (s.palette->Release() != 1)
+        {
+            fprintf(stderr, "FAIL: combined palette first Release count mismatch\n");
+            s.clipper->Release();
+            s.surface->Release();
+            s.dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.palette = NULL;
+
+        if (s.clipper->Release() != 1)
+        {
+            fprintf(stderr, "FAIL: combined clipper first Release count mismatch\n");
+            s.surface->Release();
+            s.dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.clipper = NULL;
+
+        if (s.surface->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: combined surface did not destroy\n");
+            s.dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.surface = NULL;
+
+        if (s.dd7->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: combined DirectDraw did not destroy\n");
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.dd7 = NULL;
+
+        DestroyWindow(hWnd);
+    }
+
+    // Phase 2: release the surface before palette and clipper.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "phase2", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL)
+        {
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        Scenario s;
+        if (createScenario(hWnd, s) != 0)
+        {
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+        if (s.surface->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: combined surface first Release count mismatch\n");
+            s.palette->Release();
+            s.clipper->Release();
+            s.dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.surface = NULL;
+
+        if (s.palette->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: combined palette did not destroy\n");
+            s.clipper->Release();
+            s.dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.palette = NULL;
+
+        if (s.clipper->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: combined clipper did not destroy\n");
+            s.dd7->Release();
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.clipper = NULL;
+
+        if (s.dd7->Release() != 0)
+        {
+            fprintf(stderr, "FAIL: combined DirectDraw did not destroy\n");
+            DestroyWindow(hWnd);
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+        s.dd7 = NULL;
+
+        DestroyWindow(hWnd);
+    }
+
+    UnregisterClassA(windowClassName, hInstance);
+    return 0;
+}
+
+static int testSharedPaletteSurfaces(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeSharedPaletteWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    struct Scenario
+    {
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* s1 = NULL;
+        IDirectDrawSurface7* s2 = NULL;
+        IDirectDrawPalette* palette = NULL;
+    };
+
+    auto makeSurface = [&](IDirectDraw7* dd7, IDirectDrawSurface7** out) -> HRESULT
+    {
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+        return dd7->CreateSurface(&desc, out, NULL);
+    };
+
+    auto createScenario = [&](HWND hWnd, Scenario& s) -> int
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&s.dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || s.dd7 == NULL) return 1;
+        s.dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        if (FAILED(makeSurface(s.dd7, &s.s1)) || s.s1 == NULL)
+        {
+            s.dd7->Release();
+            return 1;
+        }
+        if (FAILED(makeSurface(s.dd7, &s.s2)) || s.s2 == NULL)
+        {
+            s.s1->Release();
+            s.dd7->Release();
+            return 1;
+        }
+        if (FAILED(s.dd7->CreatePalette(DDPCAPS_8BIT, NULL, &s.palette, NULL)) || s.palette == NULL)
+        {
+            s.s2->Release();
+            s.s1->Release();
+            s.dd7->Release();
+            return 1;
+        }
+        if (FAILED(s.s1->SetPalette(s.palette)) || FAILED(s.s2->SetPalette(s.palette)))
+        {
+            s.s2->Release();
+            s.s1->Release();
+            s.palette->Release();
+            s.dd7->Release();
+            return 1;
+        }
+        return 0;
+    };
+
+    int exitCode = 0;
+
+    // Phase 1: s1, s2, palette
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p1", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        Scenario s = {};
+        if (hWnd == NULL || createScenario(hWnd, s) != 0) { if (hWnd) DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+        if (s.s1->Release() != 0) { fprintf(stderr, "FAIL: shared p1 s1\n"); exitCode = 1; }
+        s.s1 = NULL;
+        if (s.s2->Release() != 0) { fprintf(stderr, "FAIL: shared p1 s2\n"); exitCode = 1; }
+        s.s2 = NULL;
+        if (s.palette->Release() != 0) { fprintf(stderr, "FAIL: shared p1 palette\n"); exitCode = 1; }
+        s.palette = NULL;
+        if (s.dd7->Release() != 0) { fprintf(stderr, "FAIL: shared p1 dd7\n"); exitCode = 1; }
+        s.dd7 = NULL;
+        DestroyWindow(hWnd);
+        if (exitCode) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 2: s2, s1, palette
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p2", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        Scenario s = {};
+        if (hWnd == NULL || createScenario(hWnd, s) != 0) { if (hWnd) DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+        if (s.s2->Release() != 0) { fprintf(stderr, "FAIL: shared p2 s2\n"); exitCode = 1; }
+        s.s2 = NULL;
+        if (s.s1->Release() != 0) { fprintf(stderr, "FAIL: shared p2 s1\n"); exitCode = 1; }
+        s.s1 = NULL;
+        if (s.palette->Release() != 0) { fprintf(stderr, "FAIL: shared p2 palette\n"); exitCode = 1; }
+        s.palette = NULL;
+        if (s.dd7->Release() != 0) { fprintf(stderr, "FAIL: shared p2 dd7\n"); exitCode = 1; }
+        s.dd7 = NULL;
+        DestroyWindow(hWnd);
+        if (exitCode) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 3: palette, s1, s2
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p3", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        Scenario s = {};
+        if (hWnd == NULL || createScenario(hWnd, s) != 0) { if (hWnd) DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+        if (s.palette->Release() != 2) { fprintf(stderr, "FAIL: shared p3 palette first\n"); exitCode = 1; }
+        if (s.s1->Release() != 0) { fprintf(stderr, "FAIL: shared p3 s1\n"); exitCode = 1; }
+        s.s1 = NULL;
+        if (s.s2->Release() != 0) { fprintf(stderr, "FAIL: shared p3 s2\n"); exitCode = 1; }
+        s.s2 = NULL;
+        s.palette = NULL;
+        if (s.dd7->Release() != 0) { fprintf(stderr, "FAIL: shared p3 dd7\n"); exitCode = 1; }
+        s.dd7 = NULL;
+        DestroyWindow(hWnd);
+        if (exitCode) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 4: s1, palette, s2
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p4", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        Scenario s = {};
+        if (hWnd == NULL || createScenario(hWnd, s) != 0) { if (hWnd) DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+        if (s.s1->Release() != 0) { fprintf(stderr, "FAIL: shared p4 s1\n"); exitCode = 1; }
+        s.s1 = NULL;
+        if (s.palette->Release() != 1) { fprintf(stderr, "FAIL: shared p4 palette\n"); exitCode = 1; }
+        if (s.s2->Release() != 0) { fprintf(stderr, "FAIL: shared p4 s2\n"); exitCode = 1; }
+        s.s2 = NULL;
+        s.palette = NULL;
+        if (s.dd7->Release() != 0) { fprintf(stderr, "FAIL: shared p4 dd7\n"); exitCode = 1; }
+        s.dd7 = NULL;
+        DestroyWindow(hWnd);
+        if (exitCode) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 5: s2, palette, s1
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p5", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        Scenario s = {};
+        if (hWnd == NULL || createScenario(hWnd, s) != 0) { if (hWnd) DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+        if (s.s2->Release() != 0) { fprintf(stderr, "FAIL: shared p5 s2\n"); exitCode = 1; }
+        s.s2 = NULL;
+        if (s.palette->Release() != 1) { fprintf(stderr, "FAIL: shared p5 palette\n"); exitCode = 1; }
+        if (s.s1->Release() != 0) { fprintf(stderr, "FAIL: shared p5 s1\n"); exitCode = 1; }
+        s.s1 = NULL;
+        s.palette = NULL;
+        if (s.dd7->Release() != 0) { fprintf(stderr, "FAIL: shared p5 dd7\n"); exitCode = 1; }
+        s.dd7 = NULL;
+        DestroyWindow(hWnd);
+        if (exitCode) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 6: palette, s2, s1
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p6", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        Scenario s = {};
+        if (hWnd == NULL || createScenario(hWnd, s) != 0) { if (hWnd) DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+        if (s.palette->Release() != 2) { fprintf(stderr, "FAIL: shared p6 palette first\n"); exitCode = 1; }
+        if (s.s2->Release() != 0) { fprintf(stderr, "FAIL: shared p6 s2\n"); exitCode = 1; }
+        s.s2 = NULL;
+        if (s.s1->Release() != 0) { fprintf(stderr, "FAIL: shared p6 s1\n"); exitCode = 1; }
+        s.s1 = NULL;
+        s.palette = NULL;
+        if (s.dd7->Release() != 0) { fprintf(stderr, "FAIL: shared p6 dd7\n"); exitCode = 1; }
+        s.dd7 = NULL;
+        DestroyWindow(hWnd);
+        if (exitCode) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testSharedPaletteAndClipperSurfaces(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeSharedPaletteClipperWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    struct Scenario
+    {
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* s1 = NULL;
+        IDirectDrawSurface7* s2 = NULL;
+        IDirectDrawPalette* palette = NULL;
+        IDirectDrawClipper* clipper = NULL;
+    };
+
+    auto makeSurface = [&](IDirectDraw7* dd7, IDirectDrawSurface7** out) -> HRESULT
+    {
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+        return dd7->CreateSurface(&desc, out, NULL);
+    };
+
+    auto createScenario = [&](HWND hWnd, Scenario& s) -> int
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&s.dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || s.dd7 == NULL) return 1;
+        s.dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        if (FAILED(makeSurface(s.dd7, &s.s1)) || s.s1 == NULL) { s.dd7->Release(); return 1; }
+        if (FAILED(makeSurface(s.dd7, &s.s2)) || s.s2 == NULL) { s.s1->Release(); s.dd7->Release(); return 1; }
+
+        if (FAILED(s.dd7->CreatePalette(DDPCAPS_8BIT, NULL, &s.palette, NULL)) || s.palette == NULL)
+        { s.s2->Release(); s.s1->Release(); s.dd7->Release(); return 1; }
+        if (FAILED(s.dd7->CreateClipper(0, &s.clipper, NULL)) || s.clipper == NULL)
+        { s.palette->Release(); s.s2->Release(); s.s1->Release(); s.dd7->Release(); return 1; }
+
+        if (FAILED(s.s1->SetPalette(s.palette)) || FAILED(s.s2->SetPalette(s.palette)) ||
+            FAILED(s.s1->SetClipper(s.clipper)) || FAILED(s.s2->SetClipper(s.clipper)))
+        {
+            s.clipper->Release();
+            s.palette->Release();
+            s.s2->Release();
+            s.s1->Release();
+            s.dd7->Release();
+            return 1;
+        }
+        return 0;
+    };
+
+    int exitCode = 0;
+
+    // Phase 1: surfaces first, then palette and clipper.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p1", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        Scenario s = {};
+        if (hWnd == NULL || createScenario(hWnd, s) != 0) { if (hWnd) DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+
+        if (s.s1->Release() != 0) { fprintf(stderr, "FAIL: spc p1 s1\n"); exitCode = 1; }
+        s.s1 = NULL;
+        if (s.s2->Release() != 0) { fprintf(stderr, "FAIL: spc p1 s2\n"); exitCode = 1; }
+        s.s2 = NULL;
+        if (s.palette->Release() != 0) { fprintf(stderr, "FAIL: spc p1 palette\n"); exitCode = 1; }
+        s.palette = NULL;
+        if (s.clipper->Release() != 0) { fprintf(stderr, "FAIL: spc p1 clipper\n"); exitCode = 1; }
+        s.clipper = NULL;
+        if (s.dd7->Release() != 0) { fprintf(stderr, "FAIL: spc p1 dd7\n"); exitCode = 1; }
+        s.dd7 = NULL;
+
+        DestroyWindow(hWnd);
+        if (exitCode) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 2: palette and clipper first, then surfaces.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p2", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        Scenario s = {};
+        if (hWnd == NULL || createScenario(hWnd, s) != 0) { if (hWnd) DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+
+        if (s.palette->Release() != 2) { fprintf(stderr, "FAIL: spc p2 palette first\n"); exitCode = 1; }
+        if (s.clipper->Release() != 2) { fprintf(stderr, "FAIL: spc p2 clipper first\n"); exitCode = 1; }
+        if (s.s1->Release() != 0) { fprintf(stderr, "FAIL: spc p2 s1\n"); exitCode = 1; }
+        s.s1 = NULL;
+        if (s.s2->Release() != 0) { fprintf(stderr, "FAIL: spc p2 s2\n"); exitCode = 1; }
+        s.s2 = NULL;
+        s.palette = NULL;
+        s.clipper = NULL;
+        if (s.dd7->Release() != 0) { fprintf(stderr, "FAIL: spc p2 dd7\n"); exitCode = 1; }
+        s.dd7 = NULL;
+
+        DestroyWindow(hWnd);
+        if (exitCode) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testSharedClipperSurfaces(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeSharedClipperWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    struct Scenario
+    {
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* s1 = NULL;
+        IDirectDrawSurface7* s2 = NULL;
+        IDirectDrawClipper* clipper = NULL;
+    };
+
+    auto makeSurface = [&](IDirectDraw7* dd7, IDirectDrawSurface7** out) -> HRESULT
+    {
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+        return dd7->CreateSurface(&desc, out, NULL);
+    };
+
+    auto createScenario = [&](HWND hWnd, Scenario& s) -> int
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&s.dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || s.dd7 == NULL) return 1;
+        s.dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        if (FAILED(makeSurface(s.dd7, &s.s1)) || s.s1 == NULL)
+        {
+            s.dd7->Release();
+            return 1;
+        }
+        if (FAILED(makeSurface(s.dd7, &s.s2)) || s.s2 == NULL)
+        {
+            s.s1->Release();
+            s.dd7->Release();
+            return 1;
+        }
+        if (FAILED(s.dd7->CreateClipper(0, &s.clipper, NULL)) || s.clipper == NULL)
+        {
+            s.s2->Release();
+            s.s1->Release();
+            s.dd7->Release();
+            return 1;
+        }
+        if (FAILED(s.s1->SetClipper(s.clipper)) || FAILED(s.s2->SetClipper(s.clipper)))
+        {
+            s.clipper->Release();
+            s.s2->Release();
+            s.s1->Release();
+            s.dd7->Release();
+            return 1;
+        }
+        return 0;
+    };
+
+    int exitCode = 0;
+
+    // Phase 1: s1, s2, clipper
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p1", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        Scenario s = {};
+        if (hWnd == NULL || createScenario(hWnd, s) != 0) { if (hWnd) DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+        if (s.s1->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p1 s1\n"); exitCode = 1; }
+        s.s1 = NULL;
+        if (s.s2->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p1 s2\n"); exitCode = 1; }
+        s.s2 = NULL;
+        if (s.clipper->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p1 clipper\n"); exitCode = 1; }
+        s.clipper = NULL;
+        if (s.dd7->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p1 dd7\n"); exitCode = 1; }
+        s.dd7 = NULL;
+        DestroyWindow(hWnd);
+        if (exitCode) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 2: s2, s1, clipper
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p2", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        Scenario s = {};
+        if (hWnd == NULL || createScenario(hWnd, s) != 0) { if (hWnd) DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+        if (s.s2->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p2 s2\n"); exitCode = 1; }
+        s.s2 = NULL;
+        if (s.s1->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p2 s1\n"); exitCode = 1; }
+        s.s1 = NULL;
+        if (s.clipper->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p2 clipper\n"); exitCode = 1; }
+        s.clipper = NULL;
+        if (s.dd7->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p2 dd7\n"); exitCode = 1; }
+        s.dd7 = NULL;
+        DestroyWindow(hWnd);
+        if (exitCode) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 3: clipper, s1, s2
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p3", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        Scenario s = {};
+        if (hWnd == NULL || createScenario(hWnd, s) != 0) { if (hWnd) DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+        if (s.clipper->Release() != 2) { fprintf(stderr, "FAIL: shared clipper p3 clipper first\n"); exitCode = 1; }
+        if (s.s1->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p3 s1\n"); exitCode = 1; }
+        s.s1 = NULL;
+        if (s.s2->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p3 s2\n"); exitCode = 1; }
+        s.s2 = NULL;
+        s.clipper = NULL;
+        if (s.dd7->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p3 dd7\n"); exitCode = 1; }
+        s.dd7 = NULL;
+        DestroyWindow(hWnd);
+        if (exitCode) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 4: s1, clipper, s2
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p4", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        Scenario s = {};
+        if (hWnd == NULL || createScenario(hWnd, s) != 0) { if (hWnd) DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+        if (s.s1->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p4 s1\n"); exitCode = 1; }
+        s.s1 = NULL;
+        if (s.clipper->Release() != 1) { fprintf(stderr, "FAIL: shared clipper p4 clipper\n"); exitCode = 1; }
+        if (s.s2->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p4 s2\n"); exitCode = 1; }
+        s.s2 = NULL;
+        s.clipper = NULL;
+        if (s.dd7->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p4 dd7\n"); exitCode = 1; }
+        s.dd7 = NULL;
+        DestroyWindow(hWnd);
+        if (exitCode) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 5: s2, clipper, s1
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p5", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        Scenario s = {};
+        if (hWnd == NULL || createScenario(hWnd, s) != 0) { if (hWnd) DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+        if (s.s2->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p5 s2\n"); exitCode = 1; }
+        s.s2 = NULL;
+        if (s.clipper->Release() != 1) { fprintf(stderr, "FAIL: shared clipper p5 clipper\n"); exitCode = 1; }
+        if (s.s1->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p5 s1\n"); exitCode = 1; }
+        s.s1 = NULL;
+        s.clipper = NULL;
+        if (s.dd7->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p5 dd7\n"); exitCode = 1; }
+        s.dd7 = NULL;
+        DestroyWindow(hWnd);
+        if (exitCode) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 6: clipper, s2, s1
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p6", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        Scenario s = {};
+        if (hWnd == NULL || createScenario(hWnd, s) != 0) { if (hWnd) DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+        if (s.clipper->Release() != 2) { fprintf(stderr, "FAIL: shared clipper p6 clipper first\n"); exitCode = 1; }
+        if (s.s2->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p6 s2\n"); exitCode = 1; }
+        s.s2 = NULL;
+        if (s.s1->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p6 s1\n"); exitCode = 1; }
+        s.s1 = NULL;
+        s.clipper = NULL;
+        if (s.dd7->Release() != 0) { fprintf(stderr, "FAIL: shared clipper p6 dd7\n"); exitCode = 1; }
+        s.dd7 = NULL;
+        DestroyWindow(hWnd);
+        if (exitCode) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static DWORD WINAPI concurrentSetPaletteThread(LPVOID param)
+{
+    struct Data
+    {
+        IDirectDrawSurface7* s1;
+        IDirectDrawSurface7* s2;
+        IDirectDrawPalette* palette;
+        int iterations;
+    } *data = reinterpret_cast<Data*>(param);
+
+    for (int i = 0; i < data->iterations; i++)
+    {
+        if (i & 1)
+        {
+            data->s1->SetPalette(data->palette);
+            data->s2->SetPalette(data->palette);
+        }
+        else
+        {
+            data->s1->SetPalette(NULL);
+            data->s2->SetPalette(NULL);
+        }
+    }
+    return 0;
+}
+
+static int testConcurrentSetPalette(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeConcurrentSetPaletteWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL)
+    {
+        UnregisterClassA(windowClassName, hInstance);
+        return 1;
+    }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* s1 = NULL;
+    IDirectDrawSurface7* s2 = NULL;
+    IDirectDrawPalette* palette = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+
+        if (FAILED(dd7->CreateSurface(&desc, &s1, NULL)) || s1 == NULL) break;
+        if (FAILED(dd7->CreateSurface(&desc, &s2, NULL)) || s2 == NULL) break;
+        if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT, NULL, &palette, NULL)) || palette == NULL) break;
+
+        struct Data
+        {
+            IDirectDrawSurface7* s1;
+            IDirectDrawSurface7* s2;
+            IDirectDrawPalette* palette;
+            int iterations;
+        } data = { s1, s2, palette, 1000 };
+
+        HANDLE threads[4] = { NULL, NULL, NULL, NULL };
+        for (int i = 0; i < 4; i++)
+        {
+            threads[i] = CreateThread(NULL, 0, concurrentSetPaletteThread, &data, 0, NULL);
+            if (threads[i] == NULL) break;
+        }
+
+        for (int i = 0; i < 4; i++)
+        {
+            if (threads[i] != NULL)
+            {
+                WaitForSingleObject(threads[i], INFINITE);
+                CloseHandle(threads[i]);
+            }
+        }
+
+        // Clean up any remaining attachment.
+        s1->SetPalette(NULL);
+        s2->SetPalette(NULL);
+
+        if (s2->Release() != 0) { fprintf(stderr, "FAIL: concurrent s2\n"); break; }
+        s2 = NULL;
+        if (s1->Release() != 0) { fprintf(stderr, "FAIL: concurrent s1\n"); break; }
+        s1 = NULL;
+        if (palette->Release() != 0) { fprintf(stderr, "FAIL: concurrent palette\n"); break; }
+        palette = NULL;
+        if (dd7->Release() != 0) { fprintf(stderr, "FAIL: concurrent dd7\n"); break; }
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (s2 != NULL) s2->Release();
+    if (s1 != NULL) s1->Release();
+    if (palette != NULL) palette->Release();
+    if (dd7 != NULL) dd7->Release();
+
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static DWORD WINAPI concurrentSetClipperThread(LPVOID param)
+{
+    struct Data
+    {
+        IDirectDrawSurface7* s1;
+        IDirectDrawSurface7* s2;
+        IDirectDrawClipper* clipper;
+        int iterations;
+    } *data = reinterpret_cast<Data*>(param);
+
+    for (int i = 0; i < data->iterations; i++)
+    {
+        if (i & 1)
+        {
+            data->s1->SetClipper(data->clipper);
+            data->s2->SetClipper(data->clipper);
+        }
+        else
+        {
+            data->s1->SetClipper(NULL);
+            data->s2->SetClipper(NULL);
+        }
+    }
+    return 0;
+}
+
+static int testConcurrentSetClipper(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeConcurrentSetClipperWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL)
+    {
+        UnregisterClassA(windowClassName, hInstance);
+        return 1;
+    }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* s1 = NULL;
+    IDirectDrawSurface7* s2 = NULL;
+    IDirectDrawClipper* clipper = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+
+        if (FAILED(dd7->CreateSurface(&desc, &s1, NULL)) || s1 == NULL) break;
+        if (FAILED(dd7->CreateSurface(&desc, &s2, NULL)) || s2 == NULL) break;
+        if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL) break;
+
+        struct Data
+        {
+            IDirectDrawSurface7* s1;
+            IDirectDrawSurface7* s2;
+            IDirectDrawClipper* clipper;
+            int iterations;
+        } data = { s1, s2, clipper, 1000 };
+
+        HANDLE threads[4] = { NULL, NULL, NULL, NULL };
+        for (int i = 0; i < 4; i++)
+        {
+            threads[i] = CreateThread(NULL, 0, concurrentSetClipperThread, &data, 0, NULL);
+            if (threads[i] == NULL) break;
+        }
+
+        for (int i = 0; i < 4; i++)
+        {
+            if (threads[i] != NULL)
+            {
+                WaitForSingleObject(threads[i], INFINITE);
+                CloseHandle(threads[i]);
+            }
+        }
+
+        // Clean up any remaining attachment.
+        s1->SetClipper(NULL);
+        s2->SetClipper(NULL);
+
+        if (s2->Release() != 0) { fprintf(stderr, "FAIL: concurrent clipper s2\n"); break; }
+        s2 = NULL;
+        if (s1->Release() != 0) { fprintf(stderr, "FAIL: concurrent clipper s1\n"); break; }
+        s1 = NULL;
+        if (clipper->Release() != 0) { fprintf(stderr, "FAIL: concurrent clipper\n"); break; }
+        clipper = NULL;
+        if (dd7->Release() != 0) { fprintf(stderr, "FAIL: concurrent clipper dd7\n"); break; }
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (s2 != NULL) s2->Release();
+    if (s1 != NULL) s1->Release();
+    if (clipper != NULL) clipper->Release();
+    if (dd7 != NULL) dd7->Release();
+
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static DWORD WINAPI concurrentPaletteWorker(LPVOID param)
+{
+    struct Data
+    {
+        IDirectDrawSurface7* surface;
+        IDirectDrawPalette* palette;
+        int iterations;
+    } *data = reinterpret_cast<Data*>(param);
+
+    for (int i = 0; i < data->iterations; i++)
+    {
+        if (i & 1)
+            data->surface->SetPalette(data->palette);
+        else
+            data->surface->SetPalette(NULL);
+    }
+    return 0;
+}
+
+static DWORD WINAPI concurrentClipperWorker(LPVOID param)
+{
+    struct Data
+    {
+        IDirectDrawSurface7* surface;
+        IDirectDrawClipper* clipper;
+        int iterations;
+    } *data = reinterpret_cast<Data*>(param);
+
+    for (int i = 0; i < data->iterations; i++)
+    {
+        if (i & 1)
+            data->surface->SetClipper(data->clipper);
+        else
+            data->surface->SetClipper(NULL);
+    }
+    return 0;
+}
+
+static DWORD WINAPI concurrentSurfaceReleaseWorker(LPVOID param)
+{
+    IDirectDrawSurface7* surface = reinterpret_cast<IDirectDrawSurface7*>(param);
+    surface->Release();
+    return 0;
+}
+
+static int testConcurrentSetPaletteAndRelease(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeConcurrentPaletteReleaseWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL)
+    {
+        UnregisterClassA(windowClassName, hInstance);
+        return 1;
+    }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surfaces[4] = { NULL, NULL, NULL, NULL };
+    IDirectDrawPalette* palette = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+
+        bool created = true;
+        for (int i = 0; i < 4; ++i)
+        {
+            if (FAILED(dd7->CreateSurface(&desc, &surfaces[i], NULL)) || surfaces[i] == NULL)
+            {
+                created = false;
+                break;
+            }
+        }
+        if (!created) break;
+        if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT, NULL, &palette, NULL)) || palette == NULL) break;
+
+        bool attached = true;
+        for (int i = 0; i < 4; ++i)
+        {
+            if (FAILED(surfaces[i]->SetPalette(palette)))
+            {
+                attached = false;
+                break;
+            }
+        }
+        if (!attached) break;
+
+        struct WorkerData
+        {
+            IDirectDrawSurface7* surface;
+            IDirectDrawPalette* palette;
+            int iterations;
+        } data[4];
+
+        HANDLE workers[4] = { NULL, NULL, NULL, NULL };
+        for (int i = 0; i < 4; ++i)
+        {
+            data[i].surface = surfaces[i];
+            data[i].palette = palette;
+            data[i].iterations = 200;
+            workers[i] = CreateThread(NULL, 0, concurrentPaletteWorker, &data[i], 0, NULL);
+            if (workers[i] == NULL) break;
+        }
+        for (int i = 0; i < 4; ++i)
+        {
+            if (workers[i] != NULL)
+            {
+                WaitForSingleObject(workers[i], INFINITE);
+                CloseHandle(workers[i]);
+            }
+        }
+
+        // Release all surfaces concurrently; each removes one palette attachment.
+        HANDLE releasers[4] = { NULL, NULL, NULL, NULL };
+        for (int i = 0; i < 4; ++i)
+        {
+            releasers[i] = CreateThread(NULL, 0, concurrentSurfaceReleaseWorker, surfaces[i], 0, NULL);
+            if (releasers[i] != NULL)
+                surfaces[i] = NULL;
+        }
+        for (int i = 0; i < 4; ++i)
+        {
+            if (releasers[i] != NULL)
+            {
+                WaitForSingleObject(releasers[i], INFINITE);
+                CloseHandle(releasers[i]);
+            }
+        }
+
+        if (palette == NULL || palette->Release() != 0)
+            break;
+        palette = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    for (int i = 0; i < 4; ++i)
+    {
+        if (surfaces[i] != NULL) surfaces[i]->Release();
+    }
+    if (palette != NULL) palette->Release();
+    if (dd7 != NULL) dd7->Release();
+
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testConcurrentSetClipperAndRelease(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeConcurrentClipperReleaseWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL)
+    {
+        UnregisterClassA(windowClassName, hInstance);
+        return 1;
+    }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surfaces[4] = { NULL, NULL, NULL, NULL };
+    IDirectDrawClipper* clipper = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+
+        bool created = true;
+        for (int i = 0; i < 4; ++i)
+        {
+            if (FAILED(dd7->CreateSurface(&desc, &surfaces[i], NULL)) || surfaces[i] == NULL)
+            {
+                created = false;
+                break;
+            }
+        }
+        if (!created) break;
+        if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL) break;
+
+        bool attached = true;
+        for (int i = 0; i < 4; ++i)
+        {
+            if (FAILED(surfaces[i]->SetClipper(clipper)))
+            {
+                attached = false;
+                break;
+            }
+        }
+        if (!attached) break;
+
+        struct WorkerData
+        {
+            IDirectDrawSurface7* surface;
+            IDirectDrawClipper* clipper;
+            int iterations;
+        } data[4];
+
+        HANDLE workers[4] = { NULL, NULL, NULL, NULL };
+        for (int i = 0; i < 4; ++i)
+        {
+            data[i].surface = surfaces[i];
+            data[i].clipper = clipper;
+            data[i].iterations = 200;
+            workers[i] = CreateThread(NULL, 0, concurrentClipperWorker, &data[i], 0, NULL);
+            if (workers[i] == NULL) break;
+        }
+        for (int i = 0; i < 4; ++i)
+        {
+            if (workers[i] != NULL)
+            {
+                WaitForSingleObject(workers[i], INFINITE);
+                CloseHandle(workers[i]);
+            }
+        }
+
+        // Release all surfaces concurrently; each removes one clipper attachment.
+        HANDLE releasers[4] = { NULL, NULL, NULL, NULL };
+        for (int i = 0; i < 4; ++i)
+        {
+            releasers[i] = CreateThread(NULL, 0, concurrentSurfaceReleaseWorker, surfaces[i], 0, NULL);
+            if (releasers[i] != NULL)
+                surfaces[i] = NULL;
+        }
+        for (int i = 0; i < 4; ++i)
+        {
+            if (releasers[i] != NULL)
+            {
+                WaitForSingleObject(releasers[i], INFINITE);
+                CloseHandle(releasers[i]);
+            }
+        }
+
+        if (clipper == NULL || clipper->Release() != 0)
+            break;
+        clipper = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    for (int i = 0; i < 4; ++i)
+    {
+        if (surfaces[i] != NULL) surfaces[i]->Release();
+    }
+    if (clipper != NULL) clipper->Release();
+    if (dd7 != NULL) dd7->Release();
+
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testStressSharedPaletteClipper(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+
+    srand(12345);
+    for (int iteration = 0; iteration < 200; ++iteration)
+    {
+        const char* const windowClassName = "DxEmuSmokeStressSharedWindow";
+        WNDCLASSA windowClass = {};
+        windowClass.lpfnWndProc = DefWindowProcA;
+        windowClass.hInstance = hInstance;
+        windowClass.lpszClassName = windowClassName;
+        if (RegisterClassA(&windowClass) == 0) return 1;
+
+        HWND hWnd = CreateWindowExA(0, windowClassName, "stress", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL)
+        {
+            UnregisterClassA(windowClassName, hInstance);
+            return 1;
+        }
+
+#define CLEANUP_RETURN() do { if (s1 != NULL) s1->Release(); if (s2 != NULL) s2->Release(); if (palette != NULL) palette->Release(); if (clipper != NULL) clipper->Release(); if (dd7 != NULL) dd7->Release(); DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; } while (0)
+
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* s1 = NULL;
+        IDirectDrawSurface7* s2 = NULL;
+        int s1Released = 0;
+        int s2Released = 0;
+        IDirectDrawPalette* palette = NULL;
+        IDirectDrawClipper* clipper = NULL;
+
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL)
+        {
+            CLEANUP_RETURN();
+        }
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+
+        if (FAILED(dd7->CreateSurface(&desc, &s1, NULL)) || s1 == NULL)
+        {
+            CLEANUP_RETURN();
+        }
+        if (FAILED(dd7->CreateSurface(&desc, &s2, NULL)) || s2 == NULL)
+        {
+            CLEANUP_RETURN();
+        }
+        if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT, NULL, &palette, NULL)) || palette == NULL)
+        {
+            CLEANUP_RETURN();
+        }
+        if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL)
+        {
+            CLEANUP_RETURN();
+        }
+
+        if (FAILED(s1->SetPalette(palette)) || FAILED(s2->SetPalette(palette)) ||
+            FAILED(s1->SetClipper(clipper)) || FAILED(s2->SetClipper(clipper)))
+        {
+            CLEANUP_RETURN();
+        }
+
+        int order[4] = { 0, 1, 2, 3 };
+        for (int i = 0; i < 4; ++i)
+        {
+            int j = i + (rand() % (4 - i));
+            int tmp = order[i];
+            order[i] = order[j];
+            order[j] = tmp;
+        }
+
+        for (int i = 0; i < 4; ++i)
+        {
+            switch (order[i])
+            {
+            case 0:
+                if (s1 != NULL)
+                {
+                    if (s1->Release() != 0)
+                    {
+                        CLEANUP_RETURN();
+                    }
+                    s1 = NULL;
+                    s1Released = 1;
+                }
+                break;
+            case 1:
+                if (s2 != NULL)
+                {
+                    if (s2->Release() != 0)
+                    {
+                        CLEANUP_RETURN();
+                    }
+                    s2 = NULL;
+                    s2Released = 1;
+                }
+                break;
+            case 2:
+                if (palette != NULL)
+                {
+                    int remaining = (1 - s1Released) + (1 - s2Released);
+                    if (palette->Release() != (ULONG)remaining)
+                    {
+                        fprintf(stderr, "FAIL: stress palette refcount\n");
+                        CLEANUP_RETURN();
+                    }
+                    palette = NULL;
+                }
+                break;
+            case 3:
+                if (clipper != NULL)
+                {
+                    int remaining = (1 - s1Released) + (1 - s2Released);
+                    if (clipper->Release() != (ULONG)remaining)
+                    {
+                        fprintf(stderr, "FAIL: stress clipper refcount\n");
+                        CLEANUP_RETURN();
+                    }
+                    clipper = NULL;
+                }
+                break;
+            }
+        }
+
+        if (dd7 != NULL)
+        {
+            if (dd7->Release() != 0)
+            {
+                CLEANUP_RETURN();
+            }
+            dd7 = NULL;
+        }
+
+        DestroyWindow(hWnd);
+        UnregisterClassA(windowClassName, hInstance);
+
+        continue;
+    }
+
+    return 0;
+}
+
+static int g_windowReuseMessageCount = 0;
+
+static LRESULT CALLBACK windowReuseWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    if (uMsg == WM_APP + 1)
+    {
+        g_windowReuseMessageCount++;
+        return 0;
+    }
+    return DefWindowProcA(hWnd, uMsg, wParam, lParam);
+}
+
+static int testWindowReuseAcrossDirectDrawInstances(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeWindowReuseWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = windowReuseWndProc;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "reuse", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    int exitCode = 0;
+    for (int attempt = 0; attempt < 20 && exitCode == 0; attempt++)
+    {
+        const int scenario = attempt % 5;
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* surface = NULL;
+        IDirectDrawPalette* palette = NULL;
+
+        if (FAILED(createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL)) || dd7 == NULL)
+        {
+            fprintf(stderr, "FAIL reuse attempt %d createEx\n", attempt);
+            exitCode = 1;
+            break;
+        }
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        auto checkHostMessage = [&](const char* label)
+        {
+            int before = g_windowReuseMessageCount;
+            SendMessageA(hWnd, WM_APP + 1, 0, 0);
+            if (g_windowReuseMessageCount != before + 1)
+            {
+                fprintf(stderr, "FAIL reuse attempt %d scenario %d %s message\n", attempt, scenario, label);
+                exitCode = 1;
+            }
+        };
+
+        auto checkProperty = [&](bool expectedPresent, const char* label)
+        {
+            if ((GetPropA(hWnd, "DxEmuOriginalWndProc") != NULL) != expectedPresent)
+            {
+                fprintf(stderr, "FAIL reuse attempt %d scenario %d %s property\n", attempt, scenario, label);
+                exitCode = 1;
+            }
+        };
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+
+        switch (scenario)
+        {
+        case 0:
+            // Full lifecycle: surface, palette, attached palette, normal release.
+            if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL)
+            {
+                fprintf(stderr, "FAIL reuse attempt %d CreateSurface\n", attempt);
+                exitCode = 1;
+            }
+            if (exitCode == 0 && (FAILED(dd7->CreatePalette(DDPCAPS_8BIT, NULL, &palette, NULL)) || palette == NULL))
+            {
+                fprintf(stderr, "FAIL reuse attempt %d CreatePalette\n", attempt);
+                exitCode = 1;
+            }
+            if (exitCode == 0 && FAILED(surface->SetPalette(palette)))
+            {
+                fprintf(stderr, "FAIL reuse attempt %d SetPalette\n", attempt);
+                exitCode = 1;
+            }
+            if (exitCode == 0)
+            {
+                checkProperty(true, "active");
+                checkHostMessage("active");
+            }
+            if (palette != NULL)
+            {
+                if (palette->Release() != 1)
+                {
+                    fprintf(stderr, "FAIL reuse attempt %d palette release\n", attempt);
+                    exitCode = 1;
+                }
+                palette = NULL;
+            }
+            if (surface != NULL)
+            {
+                if (surface->Release() != 0)
+                {
+                    fprintf(stderr, "FAIL reuse attempt %d surface release\n", attempt);
+                    exitCode = 1;
+                }
+                surface = NULL;
+            }
+            if (dd7 != NULL)
+            {
+                if (dd7->Release() != 0)
+                {
+                    fprintf(stderr, "FAIL reuse attempt %d dd7 release\n", attempt);
+                    exitCode = 1;
+                }
+                dd7 = NULL;
+            }
+            if (exitCode == 0)
+            {
+                checkProperty(false, "restored");
+                checkHostMessage("restored");
+            }
+            break;
+
+        case 1:
+            // Failure before subclassing: invalid calls must not install the subclass.
+            if (SUCCEEDED(dd7->CreateSurface(&desc, NULL, NULL)) ||
+                SUCCEEDED(dd7->CreateClipper(0, NULL, NULL)))
+            {
+                fprintf(stderr, "FAIL reuse attempt %d expected failure\n", attempt);
+                exitCode = 1;
+            }
+            if (exitCode == 0)
+            {
+                checkProperty(false, "failed");
+                checkHostMessage("failed");
+            }
+            if (dd7->Release() != 0)
+            {
+                fprintf(stderr, "FAIL reuse attempt %d failed dd7 release\n", attempt);
+                exitCode = 1;
+            }
+            dd7 = NULL;
+            if (exitCode == 0)
+            {
+                checkProperty(false, "after failed release");
+                checkHostMessage("after failed release");
+            }
+            break;
+
+        case 2:
+            // Failure after subclassing, then early surface release before DirectDraw release.
+            if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL)
+            {
+                fprintf(stderr, "FAIL reuse attempt %d CreateSurface\n", attempt);
+                exitCode = 1;
+                break;
+            }
+            if (SUCCEEDED(dd7->CreateSurface(&desc, NULL, NULL)))
+            {
+                fprintf(stderr, "FAIL reuse attempt %d expected active failure\n", attempt);
+                exitCode = 1;
+            }
+            if (exitCode == 0)
+            {
+                checkProperty(true, "active failure");
+                checkHostMessage("active failure");
+            }
+            if (surface->Release() != 0)
+            {
+                fprintf(stderr, "FAIL reuse attempt %d early surface release\n", attempt);
+                exitCode = 1;
+            }
+            surface = NULL;
+            if (exitCode == 0)
+            {
+                checkProperty(true, "surface released");
+                checkHostMessage("surface released");
+            }
+            if (dd7->Release() != 0)
+            {
+                fprintf(stderr, "FAIL reuse attempt %d dd7 release\n", attempt);
+                exitCode = 1;
+            }
+            dd7 = NULL;
+            if (exitCode == 0)
+            {
+                checkProperty(false, "restored");
+                checkHostMessage("restored");
+            }
+            break;
+
+        case 3:
+            // Early DirectDraw user-reference release; the surface keeps DirectDraw alive.
+            if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL)
+            {
+                fprintf(stderr, "FAIL reuse attempt %d CreateSurface\n", attempt);
+                exitCode = 1;
+                break;
+            }
+            if (exitCode == 0)
+            {
+                checkProperty(true, "active");
+                checkHostMessage("active");
+            }
+            if (dd7->Release() != 1)
+            {
+                fprintf(stderr, "FAIL reuse attempt %d early dd7 release\n", attempt);
+                exitCode = 1;
+            }
+            dd7 = NULL;
+            if (exitCode == 0)
+            {
+                checkProperty(true, "dd7 released");
+                checkHostMessage("dd7 released");
+            }
+            if (surface != NULL)
+            {
+                if (surface->Release() != 0)
+                {
+                    fprintf(stderr, "FAIL reuse attempt %d surface release\n", attempt);
+                    exitCode = 1;
+                }
+                surface = NULL;
+            }
+            if (exitCode == 0)
+            {
+                checkProperty(false, "restored");
+                checkHostMessage("restored");
+            }
+            break;
+
+        case 4:
+            // Early palette release before surface and DirectDraw release.
+            if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL)
+            {
+                fprintf(stderr, "FAIL reuse attempt %d CreateSurface\n", attempt);
+                exitCode = 1;
+                break;
+            }
+            if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT, NULL, &palette, NULL)) || palette == NULL)
+            {
+                fprintf(stderr, "FAIL reuse attempt %d CreatePalette\n", attempt);
+                exitCode = 1;
+                break;
+            }
+            if (palette->Release() != 0)
+            {
+                fprintf(stderr, "FAIL reuse attempt %d early palette release\n", attempt);
+                exitCode = 1;
+            }
+            palette = NULL;
+            if (exitCode == 0)
+            {
+                checkProperty(true, "palette released");
+                checkHostMessage("palette released");
+            }
+            if (surface != NULL)
+            {
+                if (surface->Release() != 0)
+                {
+                    fprintf(stderr, "FAIL reuse attempt %d early surface release\n", attempt);
+                    exitCode = 1;
+                }
+                surface = NULL;
+            }
+            if (exitCode == 0)
+            {
+                checkProperty(true, "surface released");
+                checkHostMessage("surface released");
+            }
+            if (dd7 != NULL)
+            {
+                if (dd7->Release() != 0)
+                {
+                    fprintf(stderr, "FAIL reuse attempt %d dd7 release\n", attempt);
+                    exitCode = 1;
+                }
+                dd7 = NULL;
+            }
+            if (exitCode == 0)
+            {
+                checkProperty(false, "restored");
+                checkHostMessage("restored");
+            }
+            break;
+        }
+
+        if (palette != NULL) palette->Release();
+        if (surface != NULL) surface->Release();
+        if (dd7 != NULL) dd7->Release();
+    }
+
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testWindowDestroyedBeforeDirectDrawRelease(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeWindowDestroyBeforeReleaseWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = windowReuseWndProc;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "destroy", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    int exitCode = 0;
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surface = NULL;
+
+    if (FAILED(createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL)) || dd7 == NULL)
+    {
+        fprintf(stderr, "FAIL destroy-order createEx\n");
+        exitCode = 1;
+    }
+    else
+    {
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+
+        if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL)
+        {
+            fprintf(stderr, "FAIL destroy-order CreateSurface\n");
+            exitCode = 1;
+        }
+        else if (GetPropA(hWnd, "DxEmuOriginalWndProc") == NULL)
+        {
+            fprintf(stderr, "FAIL destroy-order window property missing\n");
+            exitCode = 1;
+        }
+    }
+
+    if (surface != NULL)
+    {
+        if (surface->Release() != 0)
+        {
+            fprintf(stderr, "FAIL destroy-order surface release\n");
+            exitCode = 1;
+        }
+        surface = NULL;
+    }
+
+    if (DestroyWindow(hWnd) == 0)
+    {
+        fprintf(stderr, "FAIL destroy-order DestroyWindow\n");
+        exitCode = 1;
+    }
+
+    if (GetPropA(hWnd, "DxEmuOriginalWndProc") != NULL)
+    {
+        fprintf(stderr, "FAIL destroy-order window property still present\n");
+        exitCode = 1;
+    }
+
+    if (dd7 != NULL && dd7->Release() != 0)
+    {
+        fprintf(stderr, "FAIL destroy-order dd7 release\n");
+        exitCode = 1;
+    }
+
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testDirectDrawReleaseBeforeSurface(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeDirectDrawReleaseBeforeSurfaceWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surface = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        if (FAILED(createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL)) || dd7 == NULL)
+            break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+
+        if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL)
+            break;
+
+        // Release the caller's DirectDraw reference first. The surface must keep DirectDraw alive.
+        if (dd7->Release() != 1)
+            break;
+        dd7 = NULL;
+
+        if (GetPropA(hWnd, "DxEmuOriginalWndProc") == NULL)
+            break;
+
+        LPVOID ddInterface = NULL;
+        if (FAILED(surface->GetDDInterface(&ddInterface)) || ddInterface == NULL)
+            break;
+        IDirectDraw7* surfaceDD7 = reinterpret_cast<IDirectDraw7*>(ddInterface);
+        if (surfaceDD7->Release() != 1)
+            break;
+
+        if (surface->Release() != 0)
+            break;
+        surface = NULL;
+
+        if (GetPropA(hWnd, "DxEmuOriginalWndProc") != NULL)
+            break;
+
+        exitCode = 0;
+    } while (false);
+
+    if (surface != NULL) surface->Release();
+    if (dd7 != NULL) dd7->Release();
+
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testSurfaceInitializeExisting(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeSurfaceInitializeExistingWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surface = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        if (FAILED(createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL)) || dd7 == NULL)
+            break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+
+        if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL)
+            break;
+
+        // An initialized surface cannot be initialized again.
+        if (surface->Initialize(reinterpret_cast<LPDIRECTDRAW>(dd7), &desc) != DDERR_ALREADYINITIALIZED)
+            break;
+
+        // Releasing the caller's reference leaves DirectDraw alive for the surface.
+        // A failed reinitialization must not add or remove a DirectDraw reference.
+        ULONG remaining = dd7->Release();
+        dd7 = NULL;
+        if (remaining != 1)
+            break;
+        if (GetPropA(hWnd, "DxEmuOriginalWndProc") == NULL)
+            break;
+
+        // Releasing the surface destroys DirectDraw and removes the window hook.
+        if (surface->Release() != 0)
+            break;
+        surface = NULL;
+        if (GetPropA(hWnd, "DxEmuOriginalWndProc") != NULL)
+            break;
+
+        exitCode = 0;
+    } while (false);
+
+    if (surface != NULL) surface->Release();
+    if (dd7 != NULL) dd7->Release();
+
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static const char* const s_requiredExports[] = {
+    "AcquireDDThreadLock",
+    "D3DParseUnknownCommand",
+    "DirectDrawCreate",
+    "DirectDrawCreateClipper",
+    "DirectDrawCreateEx",
+    "DirectDrawEnumerateA",
+    "DirectDrawEnumerateExA",
+    "DirectDrawEnumerateExW",
+    "DirectDrawEnumerateW",
+    "DllCanUnloadNow",
+    "DllGetClassObject",
+    "ReleaseDDThreadLock",
+};
+
+static int testSurfaceWrapperLifecycle(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeSurfaceWrapperWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    int exitCode = 1;
+    do
+    {
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* surface = NULL;
+        if (FAILED(createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL)) || dd7 == NULL)
+        {
+            fprintf(stderr, "FAIL SurfaceWrapperLifecycle createEx\n");
+            break;
+        }
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+        if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL)
+        {
+            fprintf(stderr, "FAIL SurfaceWrapperLifecycle CreateSurface\n");
+            dd7->Release();
+            break;
+        }
+
+        int wrapperOk = 1;
+
+        IDirectDrawSurface* surface1 = NULL;
+        IDirectDrawSurface* surface1Again = NULL;
+        if (FAILED(surface->QueryInterface(IID_IDirectDrawSurface, reinterpret_cast<LPVOID*>(&surface1))) || surface1 == NULL)
+            wrapperOk = 0;
+        else if (FAILED(surface->QueryInterface(IID_IDirectDrawSurface, reinterpret_cast<LPVOID*>(&surface1Again))) || surface1Again == NULL || surface1Again != surface1)
+            wrapperOk = 0;
+        else
+        {
+            if (surface1Again->Release() != 2) wrapperOk = 0;
+            if (surface1->Release() != 1) wrapperOk = 0;
+        }
+
+        IDirectDrawSurface2* surface2 = NULL;
+        if (wrapperOk && (FAILED(surface->QueryInterface(IID_IDirectDrawSurface2, reinterpret_cast<LPVOID*>(&surface2))) || surface2 == NULL || surface2->Release() != 1))
+            wrapperOk = 0;
+
+        IDirectDrawSurface3* surface3 = NULL;
+        if (wrapperOk && (FAILED(surface->QueryInterface(IID_IDirectDrawSurface3, reinterpret_cast<LPVOID*>(&surface3))) || surface3 == NULL || surface3->Release() != 1))
+            wrapperOk = 0;
+
+        IDirectDrawSurface4* surface4 = NULL;
+        if (wrapperOk && (FAILED(surface->QueryInterface(IID_IDirectDrawSurface4, reinterpret_cast<LPVOID*>(&surface4))) || surface4 == NULL || surface4->Release() != 1))
+            wrapperOk = 0;
+
+        IDirectDrawSurface7* surface7 = NULL;
+        if (wrapperOk && (FAILED(surface->QueryInterface(IID_IDirectDrawSurface7, reinterpret_cast<LPVOID*>(&surface7))) || surface7 == NULL || surface7->Release() != 1))
+            wrapperOk = 0;
+
+        LPVOID unsupported = NULL;
+        if (wrapperOk && (SUCCEEDED(surface->QueryInterface(IID_IDirectDraw7, &unsupported)) || unsupported != NULL))
+            wrapperOk = 0;
+
+        if (!wrapperOk)
+        {
+            fprintf(stderr, "FAIL SurfaceWrapperLifecycle wrapper refs\n");
+            surface->Release();
+            dd7->Release();
+            break;
+        }
+
+        if (surface->Release() != 0)
+        {
+            fprintf(stderr, "FAIL SurfaceWrapperLifecycle surface release\n");
+            dd7->Release();
+            break;
+        }
+        if (dd7->Release() != 0)
+        {
+            fprintf(stderr, "FAIL SurfaceWrapperLifecycle dd7 release\n");
+            break;
+        }
+
+        exitCode = 0;
+    } while (0);
+
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testPrimarySurfaceBackbuffers(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokePrimaryBackbuffersWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    int exitCode = 0;
+
+    auto createPrimary = [&](HWND hWnd, DWORD backBufferCount, IDirectDraw7** outDd7, IDirectDrawSurface7** outPrimary) -> int
+    {
+        *outDd7 = NULL;
+        *outPrimary = NULL;
+        if (FAILED(createEx(NULL, reinterpret_cast<LPVOID*>(outDd7), IID_IDirectDraw7, NULL)) || *outDd7 == NULL)
+            return 1;
+        (*outDd7)->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_BACKBUFFERCOUNT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.dwBackBufferCount = backBufferCount;
+        desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+        if (FAILED((*outDd7)->CreateSurface(&desc, outPrimary, NULL)) || *outPrimary == NULL)
+        {
+            (*outDd7)->Release();
+            *outDd7 = NULL;
+            return 1;
+        }
+        return 0;
+    };
+
+    // Phase 1: two backbuffers, release extra refs, then release primary first.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p1", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* primary = NULL;
+        if (createPrimary(hWnd, 2, &dd7, &primary) != 0)
+        {
+            fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p1 create\n");
+            exitCode = 1;
+        }
+        else
+        {
+            DDSCAPS2 backCaps = {};
+            backCaps.dwCaps = DDSCAPS_BACKBUFFER;
+            IDirectDrawSurface7* bb1 = NULL;
+            IDirectDrawSurface7* bb2 = NULL;
+            if (FAILED(primary->GetAttachedSurface(&backCaps, &bb1)) || bb1 == NULL)
+            {
+                fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p1 bb1\n");
+                exitCode = 1;
+            }
+            else if (FAILED(bb1->GetAttachedSurface(&backCaps, &bb2)) || bb2 == NULL)
+            {
+                fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p1 bb2\n");
+                exitCode = 1;
+            }
+            if (bb1 != NULL && bb1->Release() != 1) { fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p1 bb1 release\n"); exitCode = 1; }
+            if (bb2 != NULL && bb2->Release() != 1) { fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p1 bb2 release\n"); exitCode = 1; }
+            if (primary->Release() != 0) { fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p1 primary release\n"); exitCode = 1; }
+            if (dd7->Release() != 0) { fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p1 dd7 release\n"); exitCode = 1; }
+        }
+        DestroyWindow(hWnd);
+        if (exitCode != 0) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 2: primary released while the caller still holds a backbuffer ref.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p2", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* primary = NULL;
+        if (createPrimary(hWnd, 1, &dd7, &primary) != 0)
+        {
+            fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p2 create\n");
+            exitCode = 1;
+        }
+        else
+        {
+            DDSCAPS2 backCaps = {};
+            backCaps.dwCaps = DDSCAPS_BACKBUFFER;
+            IDirectDrawSurface7* bb = NULL;
+            if (FAILED(primary->GetAttachedSurface(&backCaps, &bb)) || bb == NULL)
+            {
+                fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p2 bb\n");
+                exitCode = 1;
+            }
+            if (primary->Release() != 0) { fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p2 primary release\n"); exitCode = 1; }
+            if (bb != NULL && bb->Release() != 0) { fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p2 bb release\n"); exitCode = 1; }
+            if (dd7->Release() != 0) { fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p2 dd7 release\n"); exitCode = 1; }
+        }
+        DestroyWindow(hWnd);
+        if (exitCode != 0) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 3: release both backbuffers before the primary surface.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p3", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* primary = NULL;
+        if (createPrimary(hWnd, 2, &dd7, &primary) != 0)
+        {
+            fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p3 create\n");
+            exitCode = 1;
+        }
+        else
+        {
+            DDSCAPS2 backCaps = {};
+            backCaps.dwCaps = DDSCAPS_BACKBUFFER;
+            IDirectDrawSurface7* bb1 = NULL;
+            IDirectDrawSurface7* bb2 = NULL;
+            if (FAILED(primary->GetAttachedSurface(&backCaps, &bb1)) || bb1 == NULL)
+            {
+                fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p3 bb1\n");
+                exitCode = 1;
+            }
+            else if (FAILED(bb1->GetAttachedSurface(&backCaps, &bb2)) || bb2 == NULL)
+            {
+                fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p3 bb2\n");
+                exitCode = 1;
+            }
+            if (bb1 != NULL)
+            {
+                if (bb1->Release() != 1) { fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p3 bb1 release1\n"); exitCode = 1; }
+                if (bb1->Release() != 0) { fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p3 bb1 release2\n"); exitCode = 1; }
+                bb1 = NULL;
+            }
+            if (bb2 != NULL)
+            {
+                if (bb2->Release() != 1) { fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p3 bb2 release1\n"); exitCode = 1; }
+                if (bb2->Release() != 0) { fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p3 bb2 release2\n"); exitCode = 1; }
+                bb2 = NULL;
+            }
+            if (primary->Release() != 0) { fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p3 primary release\n"); exitCode = 1; }
+            if (dd7->Release() != 0) { fprintf(stderr, "FAIL PrimarySurfaceBackbuffers p3 dd7 release\n"); exitCode = 1; }
+        }
+        DestroyWindow(hWnd);
+        if (exitCode != 0) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testOldDirectDrawLifecycle(HMODULE hModule)
+{
+    DirectDrawCreateProc create = reinterpret_cast<DirectDrawCreateProc>(
+        GetProcAddress(hModule, "DirectDrawCreate"));
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (create == NULL || createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeOldDirectDrawWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    int exitCode = 0;
+
+    // Phase 1: IDirectDraw via DirectDrawCreate.
+    {
+        LPDIRECTDRAW dd = NULL;
+        if (FAILED(create(NULL, &dd, NULL)) || dd == NULL)
+        {
+            fprintf(stderr, "FAIL OldDirectDraw p1 DirectDrawCreate\n");
+            exitCode = 1;
+        }
+        else
+        {
+            dd->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+            IDirectDraw7* dd7 = NULL;
+            if (FAILED(dd->QueryInterface(IID_IDirectDraw7, reinterpret_cast<LPVOID*>(&dd7))) || dd7 == NULL || dd7->Release() != 1)
+            { fprintf(stderr, "FAIL OldDirectDraw p1 QI7\n"); exitCode = 1; }
+
+            IDirectDraw2* dd2 = NULL;
+            if (exitCode == 0 && (FAILED(dd->QueryInterface(IID_IDirectDraw2, reinterpret_cast<LPVOID*>(&dd2))) || dd2 == NULL || dd2->Release() != 1))
+            { fprintf(stderr, "FAIL OldDirectDraw p1 QI2\n"); exitCode = 1; }
+
+            IDirectDraw4* dd4 = NULL;
+            if (exitCode == 0 && (FAILED(dd->QueryInterface(IID_IDirectDraw4, reinterpret_cast<LPVOID*>(&dd4))) || dd4 == NULL || dd4->Release() != 1))
+            { fprintf(stderr, "FAIL OldDirectDraw p1 QI4\n"); exitCode = 1; }
+
+            LPDIRECTDRAWSURFACE surface = NULL;
+            DDSURFACEDESC desc = {};
+            desc.dwSize = sizeof(desc);
+            desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+            desc.dwWidth = 16;
+            desc.dwHeight = 16;
+            desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+            desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+            desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+            desc.ddpfPixelFormat.dwRGBBitCount = 32;
+            if (exitCode == 0 && (FAILED(dd->CreateSurface(&desc, &surface, NULL)) || surface == NULL))
+            { fprintf(stderr, "FAIL OldDirectDraw p1 CreateSurface\n"); exitCode = 1; }
+
+            if (exitCode == 0)
+            {
+                IDirectDrawSurface7* surface7 = NULL;
+                if (FAILED(surface->QueryInterface(IID_IDirectDrawSurface7, reinterpret_cast<LPVOID*>(&surface7))) || surface7 == NULL || surface7->Release() != 1)
+                { fprintf(stderr, "FAIL OldDirectDraw p1 surface QI7\n"); exitCode = 1; }
+            }
+            if (surface != NULL && surface->Release() != 0)
+            { fprintf(stderr, "FAIL OldDirectDraw p1 surface release\n"); exitCode = 1; }
+
+            if (exitCode == 0 && dd->Release() != 0)
+            { fprintf(stderr, "FAIL OldDirectDraw p1 dd release\n"); exitCode = 1; }
+            else if (exitCode != 0)
+                dd->Release();
+        }
+        if (exitCode != 0) { DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 2: IDirectDraw2 via DirectDrawCreateEx.
+    {
+        IDirectDraw2* dd2 = NULL;
+        if (FAILED(createEx(NULL, reinterpret_cast<LPVOID*>(&dd2), IID_IDirectDraw2, NULL)) || dd2 == NULL)
+        {
+            fprintf(stderr, "FAIL OldDirectDraw p2 createEx\n");
+            exitCode = 1;
+        }
+        else
+        {
+            dd2->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+            IDirectDraw7* dd7 = NULL;
+            if (FAILED(dd2->QueryInterface(IID_IDirectDraw7, reinterpret_cast<LPVOID*>(&dd7))) || dd7 == NULL || dd7->Release() != 1)
+            { fprintf(stderr, "FAIL OldDirectDraw p2 QI7\n"); exitCode = 1; }
+
+            LPDIRECTDRAWSURFACE surface = NULL;
+            DDSURFACEDESC desc = {};
+            desc.dwSize = sizeof(desc);
+            desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+            desc.dwWidth = 16;
+            desc.dwHeight = 16;
+            desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+            desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+            desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+            desc.ddpfPixelFormat.dwRGBBitCount = 32;
+            if (exitCode == 0 && (FAILED(dd2->CreateSurface(&desc, &surface, NULL)) || surface == NULL))
+            { fprintf(stderr, "FAIL OldDirectDraw p2 CreateSurface\n"); exitCode = 1; }
+            if (surface != NULL && surface->Release() != 0)
+            { fprintf(stderr, "FAIL OldDirectDraw p2 surface release\n"); exitCode = 1; }
+            if (exitCode == 0 && dd2->Release() != 0)
+            { fprintf(stderr, "FAIL OldDirectDraw p2 dd2 release\n"); exitCode = 1; }
+            else if (exitCode != 0)
+                dd2->Release();
+        }
+        if (exitCode != 0) { DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 3: IDirectDraw4 via DirectDrawCreateEx.
+    {
+        IDirectDraw4* dd4 = NULL;
+        if (FAILED(createEx(NULL, reinterpret_cast<LPVOID*>(&dd4), IID_IDirectDraw4, NULL)) || dd4 == NULL)
+        {
+            fprintf(stderr, "FAIL OldDirectDraw p3 createEx\n");
+            exitCode = 1;
+        }
+        else
+        {
+            dd4->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+            IDirectDraw7* dd7 = NULL;
+            if (FAILED(dd4->QueryInterface(IID_IDirectDraw7, reinterpret_cast<LPVOID*>(&dd7))) || dd7 == NULL || dd7->Release() != 1)
+            { fprintf(stderr, "FAIL OldDirectDraw p3 QI7\n"); exitCode = 1; }
+
+            LPDIRECTDRAWSURFACE4 surface4 = NULL;
+            DDSURFACEDESC2 desc = {};
+            desc.dwSize = sizeof(desc);
+            desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+            desc.dwWidth = 16;
+            desc.dwHeight = 16;
+            desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+            desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+            desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+            desc.ddpfPixelFormat.dwRGBBitCount = 32;
+            if (exitCode == 0 && (FAILED(dd4->CreateSurface(&desc, &surface4, NULL)) || surface4 == NULL))
+            { fprintf(stderr, "FAIL OldDirectDraw p3 CreateSurface\n"); exitCode = 1; }
+            if (surface4 != NULL && surface4->Release() != 0)
+            { fprintf(stderr, "FAIL OldDirectDraw p3 surface release\n"); exitCode = 1; }
+            if (exitCode == 0 && dd4->Release() != 0)
+            { fprintf(stderr, "FAIL OldDirectDraw p3 dd4 release\n"); exitCode = 1; }
+            else if (exitCode != 0)
+                dd4->Release();
+        }
+    }
+
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testPaletteClipperControlLifecycle(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokePaletteClipperControlWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    int exitCode = 0;
+
+    // Phase 1: offscreen surface, palette and clipper controls and ref counts.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p1", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* surface = NULL;
+        IDirectDrawPalette* palette = NULL;
+        IDirectDrawClipper* clipper = NULL;
+        do
+        {
+            if (FAILED(createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL)) || dd7 == NULL)
+            { fprintf(stderr, "FAIL PaletteClipper p1 createEx\n"); exitCode = 1; break; }
+            dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+            DDSURFACEDESC2 desc = {};
+            desc.dwSize = sizeof(desc);
+            desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+            desc.dwWidth = 16;
+            desc.dwHeight = 16;
+            desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+            desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+            desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+            desc.ddpfPixelFormat.dwRGBBitCount = 8;
+            if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL)
+            { fprintf(stderr, "FAIL PaletteClipper p1 CreateSurface\n"); exitCode = 1; break; }
+
+            if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT, NULL, &palette, NULL)) || palette == NULL)
+            { fprintf(stderr, "FAIL PaletteClipper p1 CreatePalette\n"); exitCode = 1; break; }
+
+            PALETTEENTRY entries[4] = {};
+            for (int i = 0; i < 4; i++)
+            {
+                entries[i].peRed = static_cast<BYTE>(10 + i);
+                entries[i].peGreen = static_cast<BYTE>(20 + i);
+                entries[i].peBlue = static_cast<BYTE>(30 + i);
+            }
+            if (FAILED(palette->SetEntries(0, 10, 4, entries)))
+            { fprintf(stderr, "FAIL PaletteClipper p1 SetEntries\n"); exitCode = 1; break; }
+            PALETTEENTRY readEntries[4] = {};
+            if (FAILED(palette->GetEntries(0, 10, 4, readEntries)) || memcmp(entries, readEntries, sizeof(entries)) != 0)
+            { fprintf(stderr, "FAIL PaletteClipper p1 GetEntries\n"); exitCode = 1; break; }
+
+            DWORD caps = 0;
+            if (FAILED(palette->GetCaps(&caps)) || ((caps & DDPCAPS_8BIT) == 0) || ((caps & DDPCAPS_PRIMARYSURFACE) != 0))
+            { fprintf(stderr, "FAIL PaletteClipper p1 palette caps\n"); exitCode = 1; break; }
+
+            if (FAILED(surface->SetPalette(palette)))
+            { fprintf(stderr, "FAIL PaletteClipper p1 SetPalette\n"); exitCode = 1; break; }
+            IDirectDrawPalette* gotPalette = NULL;
+            if (FAILED(surface->GetPalette(&gotPalette)) || gotPalette != palette)
+            { fprintf(stderr, "FAIL PaletteClipper p1 GetPalette\n"); exitCode = 1; break; }
+            if (gotPalette->Release() != 2)
+            { fprintf(stderr, "FAIL PaletteClipper p1 GetPalette release\n"); exitCode = 1; break; }
+            if (FAILED(surface->SetPalette(NULL)) || palette->Release() != 0)
+            { fprintf(stderr, "FAIL PaletteClipper p1 palette release\n"); exitCode = 1; break; }
+            palette = NULL;
+
+            if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL)
+            { fprintf(stderr, "FAIL PaletteClipper p1 CreateClipper\n"); exitCode = 1; break; }
+            if (FAILED(clipper->SetHWnd(0, hWnd)))
+            { fprintf(stderr, "FAIL PaletteClipper p1 SetHWnd\n"); exitCode = 1; break; }
+            HWND gotHwnd = NULL;
+            if (FAILED(clipper->GetHWnd(&gotHwnd)) || gotHwnd != hWnd)
+            { fprintf(stderr, "FAIL PaletteClipper p1 GetHWnd\n"); exitCode = 1; break; }
+
+            if (FAILED(surface->SetClipper(clipper)))
+            { fprintf(stderr, "FAIL PaletteClipper p1 SetClipper\n"); exitCode = 1; break; }
+            IDirectDrawClipper* gotClipper = NULL;
+            if (FAILED(surface->GetClipper(&gotClipper)) || gotClipper != clipper)
+            { fprintf(stderr, "FAIL PaletteClipper p1 GetClipper\n"); exitCode = 1; break; }
+            if (gotClipper->Release() != 2)
+            { fprintf(stderr, "FAIL PaletteClipper p1 GetClipper release\n"); exitCode = 1; break; }
+            if (FAILED(surface->SetClipper(NULL)) || clipper->Release() != 0)
+            { fprintf(stderr, "FAIL PaletteClipper p1 clipper release\n"); exitCode = 1; break; }
+            clipper = NULL;
+
+            if (surface->Release() != 0)
+            { fprintf(stderr, "FAIL PaletteClipper p1 surface release\n"); exitCode = 1; break; }
+            surface = NULL;
+            if (dd7->Release() != 0)
+            { fprintf(stderr, "FAIL PaletteClipper p1 dd7 release\n"); exitCode = 1; break; }
+            dd7 = NULL;
+        } while (0);
+
+        if (clipper != NULL) clipper->Release();
+        if (palette != NULL) palette->Release();
+        if (surface != NULL) surface->Release();
+        if (dd7 != NULL) dd7->Release();
+        DestroyWindow(hWnd);
+        if (exitCode != 0) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // Phase 2: palette attached to a primary surface sets DDPCAPS_PRIMARYSURFACE.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "p2", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* primary = NULL;
+        IDirectDrawPalette* palette = NULL;
+        do
+        {
+            if (FAILED(createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL)) || dd7 == NULL)
+            { fprintf(stderr, "FAIL PaletteClipper p2 createEx\n"); exitCode = 1; break; }
+            dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+            DDSURFACEDESC2 desc = {};
+            desc.dwSize = sizeof(desc);
+            desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+            desc.dwWidth = 16;
+            desc.dwHeight = 16;
+            desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+            desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+            desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+            desc.ddpfPixelFormat.dwRGBBitCount = 8;
+            if (FAILED(dd7->CreateSurface(&desc, &primary, NULL)) || primary == NULL)
+            { fprintf(stderr, "FAIL PaletteClipper p2 CreateSurface\n"); exitCode = 1; break; }
+
+            if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT, NULL, &palette, NULL)) || palette == NULL)
+            { fprintf(stderr, "FAIL PaletteClipper p2 CreatePalette\n"); exitCode = 1; break; }
+
+            if (FAILED(primary->SetPalette(palette)))
+            { fprintf(stderr, "FAIL PaletteClipper p2 SetPalette\n"); exitCode = 1; break; }
+            DWORD caps = 0;
+            if (FAILED(palette->GetCaps(&caps)) || ((caps & DDPCAPS_PRIMARYSURFACE) != DDPCAPS_PRIMARYSURFACE))
+            { fprintf(stderr, "FAIL PaletteClipper p2 primary caps set\n"); exitCode = 1; break; }
+
+            if (FAILED(primary->SetPalette(NULL)))
+            { fprintf(stderr, "FAIL PaletteClipper p2 SetPalette NULL\n"); exitCode = 1; break; }
+            caps = 0;
+            if (FAILED(palette->GetCaps(&caps)) || ((caps & DDPCAPS_PRIMARYSURFACE) != 0))
+            { fprintf(stderr, "FAIL PaletteClipper p2 primary caps clear\n"); exitCode = 1; break; }
+
+            if (palette->Release() != 0)
+            { fprintf(stderr, "FAIL PaletteClipper p2 palette release\n"); exitCode = 1; break; }
+            palette = NULL;
+            if (primary->Release() != 0)
+            { fprintf(stderr, "FAIL PaletteClipper p2 primary release\n"); exitCode = 1; break; }
+            primary = NULL;
+            if (dd7->Release() != 0)
+            { fprintf(stderr, "FAIL PaletteClipper p2 dd7 release\n"); exitCode = 1; break; }
+            dd7 = NULL;
+        } while (0);
+
+        if (palette != NULL) palette->Release();
+        if (primary != NULL) primary->Release();
+        if (dd7 != NULL) dd7->Release();
+        DestroyWindow(hWnd);
+    }
+
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testSurfaceLockUnlock(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeSurfaceLockUnlockWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surface = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 8;
+        desc.dwHeight = 8;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+
+        if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL) break;
+
+        DDSURFACEDESC2 locked = {};
+        locked.dwSize = sizeof(locked);
+        if (surface->Lock(NULL, &locked, DDLOCK_WAIT, NULL) != DD_OK) break;
+        if (locked.lpSurface == NULL) { surface->Unlock(NULL); break; }
+        if (locked.dwWidth != 8 || locked.dwHeight != 8) { surface->Unlock(NULL); break; }
+        *reinterpret_cast<DWORD*>(locked.lpSurface) = 0x12345678;
+        if (surface->Unlock(NULL) != DD_OK) break;
+        if (surface->Unlock(NULL) != DDERR_NOTLOCKED) break;
+
+        if (surface->Lock(NULL, NULL, DDLOCK_WAIT, NULL) != DDERR_INVALIDPARAMS) break;
+
+        if (surface->Lock(NULL, &locked, DDLOCK_WAIT, NULL) != DD_OK) break;
+        if (*reinterpret_cast<DWORD*>(locked.lpSurface) != 0x12345678) { surface->Unlock(NULL); break; }
+        if (surface->Unlock(NULL) != DD_OK) break;
+
+        if (surface->Release() != 0) break;
+        surface = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (surface != NULL) surface->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testSurfaceBlit(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeSurfaceBlitWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 8;
+        desc.dwHeight = 8;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+
+        if (FAILED(dd7->CreateSurface(&desc, &src, NULL)) || src == NULL) break;
+        if (FAILED(dd7->CreateSurface(&desc, &dst, NULL)) || dst == NULL) break;
+
+        DDSURFACEDESC2 locked = {};
+        locked.dwSize = sizeof(locked);
+        if (src->Lock(NULL, &locked, DDLOCK_WAIT, NULL) != DD_OK) break;
+        for (DWORD y = 0; y < locked.dwHeight; y++)
+        {
+            DWORD* row = reinterpret_cast<DWORD*>(reinterpret_cast<BYTE*>(locked.lpSurface) + y * locked.lPitch);
+            for (DWORD x = 0; x < locked.dwWidth; x++)
+                row[x] = 0x00112233;
+        }
+        if (src->Unlock(NULL) != DD_OK) break;
+
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+
+        locked = {};
+        locked.dwSize = sizeof(locked);
+        if (dst->Lock(NULL, &locked, DDLOCK_WAIT, NULL) != DD_OK) break;
+        int colorOk = (*reinterpret_cast<DWORD*>(locked.lpSurface) == 0x00112233);
+        dst->Unlock(NULL);
+        if (!colorOk) break;
+
+        if (dst->BltFast(0, 0, src, NULL, DDBLTFAST_WAIT) != DD_OK) break;
+
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (dst != NULL) dst->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testSurfaceFlip(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeSurfaceFlipWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    int exitCode = 0;
+
+    auto createPrimary = [&](HWND hWnd, IDirectDraw7** outDd7, IDirectDrawSurface7** outPrimary) -> int
+    {
+        *outDd7 = NULL;
+        *outPrimary = NULL;
+        if (FAILED(createEx(NULL, reinterpret_cast<LPVOID*>(outDd7), IID_IDirectDraw7, NULL)) || *outDd7 == NULL)
+            return 1;
+        (*outDd7)->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_BACKBUFFERCOUNT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.dwBackBufferCount = 1;
+        desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+        if (FAILED((*outDd7)->CreateSurface(&desc, outPrimary, NULL)) || *outPrimary == NULL)
+        {
+            (*outDd7)->Release();
+            *outDd7 = NULL;
+            return 1;
+        }
+        return 0;
+    };
+
+    // Non-flippable surface reports not flippable.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "offscreen", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* surface = NULL;
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (SUCCEEDED(hResult) && dd7 != NULL)
+        {
+            dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+            DDSURFACEDESC2 desc = {};
+            desc.dwSize = sizeof(desc);
+            desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+            desc.dwWidth = 16;
+            desc.dwHeight = 16;
+            desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+            desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+            desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+            desc.ddpfPixelFormat.dwRGBBitCount = 32;
+            if (SUCCEEDED(dd7->CreateSurface(&desc, &surface, NULL)) && surface != NULL)
+            {
+                if (surface->Flip(NULL, 0) != DDERR_NOTFLIPPABLE) exitCode = 1;
+                surface->Release();
+                surface = NULL;
+            }
+            else exitCode = 1;
+            dd7->Release();
+            dd7 = NULL;
+        }
+        else exitCode = 1;
+        DestroyWindow(hWnd);
+        if (exitCode != 0) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+    // A flippable surface can flip without touching the rendering context.
+    {
+        HWND hWnd = CreateWindowExA(0, windowClassName, "flip", WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+        if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+        IDirectDraw7* dd7 = NULL;
+        IDirectDrawSurface7* surface = NULL;
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL)
+        {
+            exitCode = 1;
+        }
+        else
+        {
+            dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+            DDSURFACEDESC2 desc = {};
+            desc.dwSize = sizeof(desc);
+            desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+            desc.dwWidth = 16;
+            desc.dwHeight = 16;
+            desc.ddsCaps.dwCaps = DDSCAPS_FLIP | DDSCAPS_COMPLEX;
+            desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+            desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+            desc.ddpfPixelFormat.dwRGBBitCount = 32;
+            if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL)
+            {
+                fprintf(stderr, "FAIL SurfaceFlip create\n");
+                exitCode = 1;
+            }
+            else
+            {
+                if (surface->Flip(NULL, DDFLIP_WAIT) != DD_OK)
+                {
+                    fprintf(stderr, "FAIL SurfaceFlip null\n");
+                    exitCode = 1;
+                }
+                if (exitCode == 0 && surface->Flip(surface, 0) != DD_OK)
+                {
+                    fprintf(stderr, "FAIL SurfaceFlip override\n");
+                    exitCode = 1;
+                }
+                if (surface->Release() != 0) { fprintf(stderr, "FAIL SurfaceFlip surface release\n"); exitCode = 1; }
+                surface = NULL;
+            }
+            if (dd7->Release() != 0) { fprintf(stderr, "FAIL SurfaceFlip dd7 release\n"); exitCode = 1; }
+            dd7 = NULL;
+        }
+        DestroyWindow(hWnd);
+        if (exitCode != 0) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    }
+
+
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testPrimarySurfaceFlip(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokePrimaryFlipRgbWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* primary = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        if (FAILED(dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL))) break;
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_BACKBUFFERCOUNT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.dwBackBufferCount = 1;
+        desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+
+        if (FAILED(dd7->CreateSurface(&desc, &primary, NULL)) || primary == NULL) break;
+
+        DDSCAPS2 backCaps = {};
+        backCaps.dwCaps = DDSCAPS_BACKBUFFER;
+        IDirectDrawSurface7* backbuffer = NULL;
+        if (FAILED(primary->GetAttachedSurface(&backCaps, &backbuffer)) || backbuffer == NULL) break;
+
+        DDSURFACEDESC2 bdesc = {};
+        bdesc.dwSize = sizeof(bdesc);
+        if (FAILED(backbuffer->Lock(NULL, &bdesc, DDLOCK_WAIT, NULL)) || bdesc.lpSurface == NULL)
+        {
+            backbuffer->Release();
+            backbuffer = NULL;
+            break;
+        }
+        DWORD* bpixels = reinterpret_cast<DWORD*>(bdesc.lpSurface);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++)
+                bpixels[y * (bdesc.lPitch / 4) + x] = 0x12345678u;
+        backbuffer->Unlock(NULL);
+
+        if (primary->Flip(NULL, DDFLIP_WAIT) != DD_OK)
+        {
+            backbuffer->Release();
+            backbuffer = NULL;
+            break;
+        }
+
+        DDSURFACEDESC2 pdesc = {};
+        pdesc.dwSize = sizeof(pdesc);
+        if (FAILED(primary->Lock(NULL, &pdesc, DDLOCK_WAIT, NULL)) || pdesc.lpSurface == NULL)
+        {
+            backbuffer->Release();
+            backbuffer = NULL;
+            break;
+        }
+        DWORD flipped = *reinterpret_cast<DWORD*>(pdesc.lpSurface);
+        primary->Unlock(NULL);
+        if (flipped != 0x12345678u)
+        {
+            fprintf(stderr, "FAIL PrimarySurfaceFlip rgb pixel 0x%08x\n", flipped);
+            backbuffer->Release();
+            backbuffer = NULL;
+            break;
+        }
+
+        backbuffer->Release();
+        backbuffer = NULL;
+
+        if (primary->Release() != 0) break;
+        primary = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (primary != NULL) primary->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testPrimarySurfaceFlipPalettized(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokePrimaryFlipWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* primary = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        if (FAILED(dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL))) break;
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_BACKBUFFERCOUNT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.dwBackBufferCount = 1;
+        desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+
+        if (FAILED(dd7->CreateSurface(&desc, &primary, NULL)) || primary == NULL) break;
+
+        DDSCAPS2 backCaps = {};
+        backCaps.dwCaps = DDSCAPS_BACKBUFFER;
+        IDirectDrawSurface7* backbuffer = NULL;
+        if (FAILED(primary->GetAttachedSurface(&backCaps, &backbuffer)) || backbuffer == NULL) break;
+
+        DDSURFACEDESC2 bdesc = {};
+        bdesc.dwSize = sizeof(bdesc);
+        if (FAILED(backbuffer->Lock(NULL, &bdesc, DDLOCK_WAIT, NULL)) || bdesc.lpSurface == NULL)
+        {
+            backbuffer->Release();
+            backbuffer = NULL;
+            break;
+        }
+        unsigned char* bpixels = reinterpret_cast<unsigned char*>(bdesc.lpSurface);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++)
+                bpixels[y * bdesc.lPitch + x] = 0x5Au;
+        backbuffer->Unlock(NULL);
+
+        if (primary->Flip(NULL, DDFLIP_WAIT) != DD_OK)
+        {
+            backbuffer->Release();
+            backbuffer = NULL;
+            break;
+        }
+
+        DDSURFACEDESC2 pdesc = {};
+        pdesc.dwSize = sizeof(pdesc);
+        if (FAILED(primary->Lock(NULL, &pdesc, DDLOCK_WAIT, NULL)) || pdesc.lpSurface == NULL)
+        {
+            backbuffer->Release();
+            backbuffer = NULL;
+            break;
+        }
+        unsigned char flipped = *reinterpret_cast<unsigned char*>(pdesc.lpSurface);
+        primary->Unlock(NULL);
+        if (flipped != 0x5Au)
+        {
+            fprintf(stderr, "FAIL PrimarySurfaceFlipPalettized pixel 0x%02x\n", flipped);
+            backbuffer->Release();
+            backbuffer = NULL;
+            break;
+        }
+
+        backbuffer->Release();
+        backbuffer = NULL;
+
+        if (primary->Release() != 0) break;
+        primary = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (primary != NULL) primary->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static IDirectDrawSurface7* smokeCreateSurface(IDirectDraw7* dd7, DWORD width, DWORD height, DWORD bpp)
+{
+    DDSURFACEDESC2 desc = {};
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    desc.dwWidth = width;
+    desc.dwHeight = height;
+    desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+    desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+    if (bpp == 8)
+    {
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+    }
+    else if (bpp == 16)
+    {
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 16;
+        desc.ddpfPixelFormat.dwRBitMask = 0xF800;
+        desc.ddpfPixelFormat.dwGBitMask = 0x07E0;
+        desc.ddpfPixelFormat.dwBBitMask = 0x001F;
+    }
+    else if (bpp == 24)
+    {
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 24;
+        desc.ddpfPixelFormat.dwRBitMask = 0xFF0000;
+        desc.ddpfPixelFormat.dwGBitMask = 0x00FF00;
+        desc.ddpfPixelFormat.dwBBitMask = 0x0000FF;
+    }
+    else
+    {
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+        desc.ddpfPixelFormat.dwRBitMask = 0x00FF0000;
+        desc.ddpfPixelFormat.dwGBitMask = 0x0000FF00;
+        desc.ddpfPixelFormat.dwBBitMask = 0x000000FF;
+    }
+    IDirectDrawSurface7* surface = NULL;
+    if (FAILED(dd7->CreateSurface(&desc, &surface, NULL))) return NULL;
+    return surface;
+}
+
+static void smokeWritePixelAt(BYTE* base, DWORD pitch, DWORD x, DWORD y, DWORD bpp, DWORD value)
+{
+    BYTE* p = base + y * pitch + x * (bpp / 8);
+    if (bpp == 8) *p = (BYTE)value;
+    else if (bpp == 16) *reinterpret_cast<WORD*>(p) = (WORD)value;
+    else if (bpp == 24) { p[0] = (BYTE)value; p[1] = (BYTE)(value >> 8); p[2] = (BYTE)(value >> 16); }
+    else *reinterpret_cast<DWORD*>(p) = value;
+}
+
+static DWORD smokeReadPixelAt(const BYTE* base, DWORD pitch, DWORD x, DWORD y, DWORD bpp)
+{
+    const BYTE* p = base + y * pitch + x * (bpp / 8);
+    if (bpp == 8) return *p;
+    if (bpp == 16) return *reinterpret_cast<const WORD*>(p);
+    if (bpp == 24) return p[0] | (p[1] << 8) | (p[2] << 16);
+    return *reinterpret_cast<const DWORD*>(p);
+}
+
+static int smokeFillSurface(IDirectDrawSurface7* surface, DWORD bpp, DWORD value)
+{
+    DDSURFACEDESC2 locked = {};
+    locked.dwSize = sizeof(locked);
+    if (surface->Lock(NULL, &locked, DDLOCK_WAIT, NULL) != DD_OK) return 0;
+    for (DWORD y = 0; y < locked.dwHeight; y++)
+        for (DWORD x = 0; x < locked.dwWidth; x++)
+            smokeWritePixelAt(reinterpret_cast<BYTE*>(locked.lpSurface), locked.lPitch, x, y, bpp, value);
+    return surface->Unlock(NULL) == DD_OK;
+}
+
+static int smokeWritePixel(IDirectDrawSurface7* surface, DWORD x, DWORD y, DWORD bpp, DWORD value)
+{
+    DDSURFACEDESC2 locked = {};
+    locked.dwSize = sizeof(locked);
+    if (surface->Lock(NULL, &locked, DDLOCK_WAIT, NULL) != DD_OK) return 0;
+    smokeWritePixelAt(reinterpret_cast<BYTE*>(locked.lpSurface), locked.lPitch, x, y, bpp, value);
+    return surface->Unlock(NULL) == DD_OK;
+}
+
+static DWORD smokeReadPixel(IDirectDrawSurface7* surface, DWORD x, DWORD y, DWORD bpp)
+{
+    DDSURFACEDESC2 locked = {};
+    locked.dwSize = sizeof(locked);
+    if (surface->Lock(NULL, &locked, DDLOCK_WAIT | DDLOCK_READONLY, NULL) != DD_OK) return 0xDEADBEEF;
+    DWORD value = smokeReadPixelAt(reinterpret_cast<const BYTE*>(locked.lpSurface), locked.lPitch, x, y, bpp);
+    surface->Unlock(NULL);
+    return value;
+}
+
+static int smokeExpectPixel(IDirectDrawSurface7* surface, DWORD bpp, DWORD x, DWORD y,
+    DWORD expected, const char* label)
+{
+    DWORD actual = smokeReadPixel(surface, x, y, bpp);
+    if ((actual & 0x00FFFFFF) != (expected & 0x00FFFFFF))
+    {
+        fprintf(stderr, "FAIL %s: pixel (%lu,%lu) expected 0x%08lx got 0x%08lx", label,
+            (unsigned long)x, (unsigned long)y, (unsigned long)expected, (unsigned long)actual);
+        return 0;
+    }
+    return 1;
+}
+
+static int testBlitPalettizedColors(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeBlitPalettizedColorsWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawSurface7* dstRgb = NULL;
+    IDirectDrawSurface7* dstPal = NULL;
+    IDirectDrawPalette* palette = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        PALETTEENTRY entries[256];
+        memset(entries, 0, sizeof(entries));
+        entries[1].peRed = 255;
+        entries[2].peGreen = 255;
+        entries[3].peBlue = 255;
+        if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT | DDPCAPS_INITIALIZE | DDPCAPS_ALLOW256,
+            entries, &palette, NULL)) || palette == NULL) break;
+
+        src = smokeCreateSurface(dd7, 8, 8, 8);
+        dstRgb = smokeCreateSurface(dd7, 8, 8, 32);
+        dstPal = smokeCreateSurface(dd7, 8, 8, 8);
+        if (src == NULL || dstRgb == NULL || dstPal == NULL) break;
+        if (FAILED(src->SetPalette(palette))) break;
+        if (FAILED(dstPal->SetPalette(palette))) break;
+
+        if (!smokeFillSurface(src, 8, 1)) break;
+        if (!smokeWritePixel(src, 1, 0, 8, 2)) break;
+        if (!smokeWritePixel(src, 2, 0, 8, 3)) break;
+
+        if (!smokeFillSurface(dstRgb, 32, 0)) break;
+        if (dstRgb->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dstRgb, 32, 0, 0, 0x00FF0000, "PalToRgb red")) break;
+        if (!smokeExpectPixel(dstRgb, 32, 1, 0, 0x0000FF00, "PalToRgb green")) break;
+        if (!smokeExpectPixel(dstRgb, 32, 2, 0, 0x000000FF, "PalToRgb blue")) break;
+        if (!smokeExpectPixel(dstRgb, 32, 7, 7, 0x00FF0000, "PalToRgb tail")) break;
+
+        if (!smokeFillSurface(dstPal, 8, 0)) break;
+        if (dstPal->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dstPal, 8, 0, 0, 1, "PalToPal index 0")) break;
+        if (!smokeExpectPixel(dstPal, 8, 1, 0, 2, "PalToPal index 1")) break;
+        if (!smokeExpectPixel(dstPal, 8, 2, 0, 3, "PalToPal index 2")) break;
+
+        DDCOLORKEY palKey = {};
+        palKey.dwColorSpaceLowValue = 2;
+        palKey.dwColorSpaceHighValue = 2;
+        if (src->SetColorKey(DDCKEY_SRCBLT, &palKey) != DD_OK) break;
+        if (!smokeFillSurface(dstRgb, 32, 0x00123456)) break;
+        if (dstRgb->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dstRgb, 32, 0, 0, 0x00FF0000, "PalKey red")) break;
+        if (!smokeExpectPixel(dstRgb, 32, 1, 0, 0x00123456, "PalKey key")) break;
+        if (!smokeExpectPixel(dstRgb, 32, 2, 0, 0x000000FF, "PalKey blue")) break;
+
+        // Palettized source key to palettized destination.
+        if (!smokeFillSurface(dstPal, 8, 0)) break;
+        if (dstPal->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dstPal, 8, 0, 0, 1, "PalToPalKey copy")) break;
+        if (!smokeExpectPixel(dstPal, 8, 1, 0, 0, "PalToPalKey key")) break;
+        if (!smokeExpectPixel(dstPal, 8, 2, 0, 3, "PalToPalKey tail")) break;
+
+        // Palettized destination key.
+        DDCOLORKEY destPalKey = {};
+        destPalKey.dwColorSpaceLowValue = 3;
+        destPalKey.dwColorSpaceHighValue = 3;
+        if (dstPal->SetColorKey(DDCKEY_DESTBLT, &destPalKey) != DD_OK) break;
+        if (!smokeFillSurface(dstPal, 8, 3)) break;
+        if (!smokeWritePixel(dstPal, 0, 0, 8, 0)) break;
+        if (dstPal->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYDEST, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dstPal, 8, 0, 0, 1, "PalDestKey copy")) break;
+        if (!smokeExpectPixel(dstPal, 8, 1, 0, 3, "PalDestKey key")) break;
+        if (!smokeExpectPixel(dstPal, 8, 7, 7, 3, "PalDestKey tail")) break;
+
+        if (dstPal->Release() != 0) break;
+        dstPal = NULL;
+        if (dstRgb->Release() != 0) break;
+        dstRgb = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (palette->Release() != 0) break;
+        palette = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (dstPal != NULL) dstPal->Release();
+    if (dstRgb != NULL) dstRgb->Release();
+    if (src != NULL) src->Release();
+    if (palette != NULL) palette->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testBlitFormatConversion(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeBlitFormatConversionWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src32 = NULL;
+    IDirectDrawSurface7* dst16 = NULL;
+    IDirectDrawSurface7* dst24 = NULL;
+    IDirectDrawSurface7* src16 = NULL;
+    IDirectDrawSurface7* src24 = NULL;
+    IDirectDrawSurface7* dst32 = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        src32 = smokeCreateSurface(dd7, 8, 8, 32);
+        dst16 = smokeCreateSurface(dd7, 8, 8, 16);
+        dst24 = smokeCreateSurface(dd7, 8, 8, 24);
+        src16 = smokeCreateSurface(dd7, 8, 8, 16);
+        src24 = smokeCreateSurface(dd7, 8, 8, 24);
+        dst32 = smokeCreateSurface(dd7, 8, 8, 32);
+        if (src32 == NULL || dst16 == NULL || dst24 == NULL || src16 == NULL || src24 == NULL || dst32 == NULL) break;
+
+        if (!smokeFillSurface(src32, 32, 0)) break;
+        if (!smokeWritePixel(src32, 0, 0, 32, 0x00FF0000)) break;
+        if (!smokeWritePixel(src32, 1, 0, 32, 0x0000FF00)) break;
+        if (!smokeWritePixel(src32, 2, 0, 32, 0x000000FF)) break;
+
+        if (!smokeFillSurface(dst16, 16, 0)) break;
+        if (dst16->Blt(NULL, src32, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst16, 16, 0, 0, 0xF800, "Rgb32To16 red")) break;
+        if (!smokeExpectPixel(dst16, 16, 1, 0, 0x07E0, "Rgb32To16 green")) break;
+        if (!smokeExpectPixel(dst16, 16, 2, 0, 0x001F, "Rgb32To16 blue")) break;
+
+        if (!smokeFillSurface(dst24, 24, 0)) break;
+        if (dst24->Blt(NULL, src32, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst24, 24, 0, 0, 0xFF0000, "Rgb32To24 red")) break;
+        if (!smokeExpectPixel(dst24, 24, 1, 0, 0x00FF00, "Rgb32To24 green")) break;
+        if (!smokeExpectPixel(dst24, 24, 2, 0, 0x0000FF, "Rgb32To24 blue")) break;
+
+        if (!smokeFillSurface(src16, 16, 0)) break;
+        if (!smokeWritePixel(src16, 0, 0, 16, 0xF800)) break;
+        if (!smokeWritePixel(src16, 1, 0, 16, 0x07E0)) break;
+        if (!smokeWritePixel(src16, 2, 0, 16, 0x001F)) break;
+        if (!smokeFillSurface(dst32, 32, 0)) break;
+        if (dst32->Blt(NULL, src16, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst32, 32, 0, 0, 0x00FF0000, "Rgb16To32 red")) break;
+        if (!smokeExpectPixel(dst32, 32, 1, 0, 0x0000FF00, "Rgb16To32 green")) break;
+        if (!smokeExpectPixel(dst32, 32, 2, 0, 0x000000FF, "Rgb16To32 blue")) break;
+
+        if (!smokeFillSurface(src24, 24, 0)) break;
+        if (!smokeWritePixel(src24, 0, 0, 24, 0x00112233)) break;
+        if (!smokeFillSurface(dst32, 32, 0)) break;
+        if (dst32->Blt(NULL, src24, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst32, 32, 0, 0, 0x00112233, "Rgb24To32")) break;
+
+        if (dst32->Release() != 0) break;
+        dst32 = NULL;
+        if (src24->Release() != 0) break;
+        src24 = NULL;
+        if (src32->Release() != 0) break;
+        src32 = NULL;
+        if (dst16->Release() != 0) break;
+        dst16 = NULL;
+        if (dst24->Release() != 0) break;
+        dst24 = NULL;
+        if (src16->Release() != 0) break;
+        src16 = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (dst32 != NULL) dst32->Release();
+    if (src24 != NULL) src24->Release();
+    if (src32 != NULL) src32->Release();
+    if (dst16 != NULL) dst16->Release();
+    if (dst24 != NULL) dst24->Release();
+    if (src16 != NULL) src16->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testBlitColorKey(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeBlitColorKeyWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        src = smokeCreateSurface(dd7, 8, 8, 32);
+        dst = smokeCreateSurface(dd7, 8, 8, 32);
+        if (src == NULL || dst == NULL) break;
+
+        if (!smokeFillSurface(src, 32, 0x000000FF)) break;
+        if (!smokeWritePixel(src, 0, 0, 32, 0x00FF0000)) break;
+
+        DDCOLORKEY colorKey = {};
+        colorKey.dwColorSpaceLowValue = 0x00FF0000;
+        colorKey.dwColorSpaceHighValue = 0x00FF0000;
+        if (src->SetColorKey(DDCKEY_SRCBLT, &colorKey) != DD_OK) break;
+
+        if (!smokeFillSurface(dst, 32, 0x0000FF00)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x0000FF00, "SrcKeyBlt key")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 0, 0x000000FF, "SrcKeyBlt copy")) break;
+
+        if (!smokeFillSurface(dst, 32, 0x0000FF00)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00FF0000, "NoKeyBlt key copied")) break;
+
+        if (!smokeFillSurface(dst, 32, 0x0000FF00)) break;
+        if (dst->BltFast(0, 0, src, NULL, DDBLTFAST_WAIT | DDBLTFAST_SRCCOLORKEY) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x0000FF00, "SrcKeyBltFast key")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 0, 0x000000FF, "SrcKeyBltFast copy")) break;
+
+        // Destination color key: destination pixels that match the key keep their color.
+        DDCOLORKEY destKey = {};
+        destKey.dwColorSpaceLowValue = 0x00FF0000;
+        destKey.dwColorSpaceHighValue = 0x00FF0000;
+        if (dst->SetColorKey(DDCKEY_DESTBLT, &destKey) != DD_OK) break;
+        if (!smokeFillSurface(src, 32, 0x000000FF)) break;
+        if (!smokeFillSurface(dst, 32, 0x0000FF00)) break;
+        if (!smokeWritePixel(dst, 0, 0, 32, 0x00FF0000)) break;
+        if (!smokeWritePixel(dst, 5, 5, 32, 0x00FF0000)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYDEST, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00FF0000, "DestKey key0")) break;
+        if (!smokeExpectPixel(dst, 32, 5, 5, 0x00FF0000, "DestKey key1")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 0, 0x000000FF, "DestKey copy0")) break;
+        if (!smokeExpectPixel(dst, 32, 7, 7, 0x000000FF, "DestKey copy1")) break;
+
+        // Blt without the key flag overwrites the key pixels.
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x000000FF, "NoDestKey overwrite")) break;
+
+        // BltFast also supports the destination color key.
+        if (!smokeFillSurface(dst, 32, 0x0000FF00)) break;
+        if (!smokeWritePixel(dst, 0, 0, 32, 0x00FF0000)) break;
+        if (dst->BltFast(0, 0, src, NULL, DDBLTFAST_WAIT | DDBLTFAST_DESTCOLORKEY) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00FF0000, "DestKeyBltFast key")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 0, 0x000000FF, "DestKeyBltFast copy")) break;
+
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (dst != NULL) dst->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testBlitRectClipping(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeBlitRectClippingWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        src = smokeCreateSurface(dd7, 8, 8, 32);
+        dst = smokeCreateSurface(dd7, 8, 8, 32);
+        if (src == NULL || dst == NULL) break;
+
+        DDSURFACEDESC2 locked = {};
+        locked.dwSize = sizeof(locked);
+        if (src->Lock(NULL, &locked, DDLOCK_WAIT, NULL) != DD_OK) break;
+        for (DWORD y = 0; y < 8; y++)
+            for (DWORD x = 0; x < 8; x++)
+                smokeWritePixelAt(reinterpret_cast<BYTE*>(locked.lpSurface), locked.lPitch, x, y, 32, 0x00010000 + x * 0x100 + y);
+        if (src->Unlock(NULL) != DD_OK) break;
+
+        RECT srcRect = { 2, 2, 6, 6 };
+        RECT dstRect = { 0, 0, 4, 4 };
+        if (!smokeFillSurface(dst, 32, 0x00555555)) break;
+        if (dst->Blt(&dstRect, src, &srcRect, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00010202, "RectSrc first")) break;
+        if (!smokeExpectPixel(dst, 32, 3, 3, 0x00010505, "RectSrc last")) break;
+        if (!smokeExpectPixel(dst, 32, 4, 0, 0x00555555, "RectSrc right")) break;
+        if (!smokeExpectPixel(dst, 32, 0, 4, 0x00555555, "RectSrc bottom")) break;
+
+        RECT outLeft = { -2, 1, 6, 9 };
+        if (!smokeFillSurface(dst, 32, 0x00555555)) break;
+        if (dst->Blt(&outLeft, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 1, 0x00010200, "RectOutLeft clip")) break;
+        if (!smokeExpectPixel(dst, 32, 5, 7, 0x00010706, "RectOutLeft tail")) break;
+        if (!smokeExpectPixel(dst, 32, 6, 1, 0x00555555, "RectOutLeft right")) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00555555, "RectOutLeft top")) break;
+        if (!smokeExpectPixel(dst, 32, 2, 0, 0x00555555, "RectOutLeft outside")) break;
+
+        RECT outTopLeft = { -1, -1, 7, 7 };
+        if (!smokeFillSurface(dst, 32, 0x00555555)) break;
+        if (dst->Blt(&outTopLeft, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00010101, "RectOutTopLeft clip")) break;
+        if (!smokeExpectPixel(dst, 32, 6, 6, 0x00010707, "RectOutTopLeft tail")) break;
+        if (!smokeExpectPixel(dst, 32, 7, 7, 0x00555555, "RectOutTopLeft right")) break;
+
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (dst != NULL) dst->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testBlitClipper(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeBlitClipperWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    IDirectDrawClipper* clipper = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        src = smokeCreateSurface(dd7, 8, 8, 32);
+        dst = smokeCreateSurface(dd7, 8, 8, 32);
+        if (src == NULL || dst == NULL) break;
+        if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL) break;
+
+        struct { RGNDATAHEADER h; RECT r[2]; } data;
+        memset(&data, 0, sizeof(data));
+        data.h.dwSize = sizeof(RGNDATAHEADER);
+        data.h.iType = RDH_RECTANGLES;
+        data.h.nCount = 2;
+        data.h.nRgnSize = 2 * sizeof(RECT);
+        data.h.rcBound.left = 0; data.h.rcBound.top = 0;
+        data.h.rcBound.right = 8; data.h.rcBound.bottom = 8;
+        data.r[0].left = 0; data.r[0].top = 0; data.r[0].right = 2; data.r[0].bottom = 2;
+        data.r[1].left = 6; data.r[1].top = 6; data.r[1].right = 8; data.r[1].bottom = 8;
+        if (clipper->SetClipList(reinterpret_cast<LPRGNDATA>(&data), 0) != DD_OK) break;
+        if (dst->SetClipper(clipper) != DD_OK) break;
+
+        if (!smokeFillSurface(src, 32, 0x00112233)) break;
+        if (!smokeFillSurface(dst, 32, 0x00445566)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00112233, "Clipper rect0 first")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 1, 0x00112233, "Clipper rect0 last")) break;
+        if (!smokeExpectPixel(dst, 32, 0, 2, 0x00445566, "Clipper rect0 below")) break;
+        if (!smokeExpectPixel(dst, 32, 2, 0, 0x00445566, "Clipper rect0 right")) break;
+        if (!smokeExpectPixel(dst, 32, 6, 6, 0x00112233, "Clipper rect1 first")) break;
+        if (!smokeExpectPixel(dst, 32, 7, 7, 0x00112233, "Clipper rect1 last")) break;
+        if (!smokeExpectPixel(dst, 32, 5, 5, 0x00445566, "Clipper rect1 left")) break;
+        if (!smokeExpectPixel(dst, 32, 3, 3, 0x00445566, "Clipper middle")) break;
+
+        if (dst->SetClipper(NULL) != DD_OK) break;
+        if (clipper->Release() != 0) break;
+        clipper = NULL;
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (clipper != NULL) clipper->Release();
+    if (dst != NULL) dst->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testCreateSurfaceInvalidParams(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeCreateSurfaceInvalidParamsWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 8;
+        desc.dwHeight = 8;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+
+        IDirectDrawSurface7* surface = NULL;
+        if (dd7->CreateSurface(NULL, &surface, NULL) != DDERR_INVALIDPARAMS) break;
+        if (surface != NULL) break;
+        if (dd7->CreateSurface(&desc, NULL, NULL) != DDERR_INVALIDPARAMS) break;
+
+        desc.dwSize = 0;
+        if (dd7->CreateSurface(&desc, &surface, NULL) != DDERR_INVALIDPARAMS) break;
+        if (surface != NULL) break;
+        desc.dwSize = sizeof(desc) - 4;
+        if (dd7->CreateSurface(&desc, &surface, NULL) != DDERR_INVALIDPARAMS) break;
+        if (surface != NULL) break;
+        desc.dwSize = sizeof(desc);
+
+        desc.dwWidth = 0;
+        if (dd7->CreateSurface(&desc, &surface, NULL) != DDERR_INVALIDPARAMS) break;
+        if (surface != NULL) break;
+        desc.dwWidth = 8;
+        desc.dwHeight = 0;
+        if (dd7->CreateSurface(&desc, &surface, NULL) != DDERR_INVALIDPARAMS) break;
+        if (surface != NULL) break;
+        desc.dwHeight = 8;
+
+        desc.ddpfPixelFormat.dwRGBBitCount = 12;
+        if (dd7->CreateSurface(&desc, &surface, NULL) != DDERR_INVALIDPIXELFORMAT) break;
+        if (surface != NULL) break;
+        desc.ddpfPixelFormat.dwRGBBitCount = 0;
+        if (dd7->CreateSurface(&desc, &surface, NULL) != DDERR_INVALIDPIXELFORMAT) break;
+        if (surface != NULL) break;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+
+        if (dd7->CreateSurface(&desc, &surface, NULL) != DD_OK) break;
+        if (surface == NULL) break;
+        if (surface->Release() != 0) break;
+        surface = NULL;
+
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+int main(int argc, char** argv)
+{
+    if (argc < 2)
+    {
+        return 1;
+    }
+
+    char dllPath[MAX_PATH];
+    if (!dxemuTestGetFullPath(argv[1], dllPath, sizeof(dllPath)))
+    {
+        return 1;
+    }
+
+    if (!dxemuTestUseTempDirectory("dxemu_smoke_test"))
+    {
+        return 1;
+    }
+
+    HMODULE hModule = LoadLibraryA(dllPath);
+    if (hModule == NULL)
+    {
+        return 1;
+    }
+
+    for (size_t i = 0; i < (sizeof(s_requiredExports)/sizeof(s_requiredExports[0])); i++)
+    {
+        if (GetProcAddress(hModule, s_requiredExports[i]) == NULL)
+        {
+            return 1;
+        }
+    }
+
+    fprintf(stderr, "PaletteSurfaceAttachment\n"); fflush(stderr);
+    if (testPaletteSurfaceAttachment(hModule) != 0) { fprintf(stderr, "FAIL PaletteSurfaceAttachment\n"); return 1; }
+    fprintf(stderr, "ClipperSurfaceAttachment\n"); fflush(stderr);
+    if (testClipperSurfaceAttachment(hModule) != 0) { fprintf(stderr, "FAIL ClipperSurfaceAttachment\n"); return 1; }
+    fprintf(stderr, "SurfacePaletteAndClipperAttachment\n"); fflush(stderr);
+    if (testSurfacePaletteAndClipperAttachment(hModule) != 0) { fprintf(stderr, "FAIL SurfacePaletteAndClipperAttachment\n"); return 1; }
+    fprintf(stderr, "SharedPaletteSurfaces\n"); fflush(stderr);
+    if (testSharedPaletteSurfaces(hModule) != 0) { fprintf(stderr, "FAIL SharedPaletteSurfaces\n"); return 1; }
+    fprintf(stderr, "SharedPaletteAndClipperSurfaces\n"); fflush(stderr);
+    if (testSharedPaletteAndClipperSurfaces(hModule) != 0) { fprintf(stderr, "FAIL SharedPaletteAndClipperSurfaces\n"); return 1; }
+    fprintf(stderr, "SharedClipperSurfaces\n"); fflush(stderr);
+    if (testSharedClipperSurfaces(hModule) != 0) { fprintf(stderr, "FAIL SharedClipperSurfaces\n"); return 1; }
+    fprintf(stderr, "ConcurrentSetPalette\n"); fflush(stderr);
+    if (testConcurrentSetPalette(hModule) != 0) { fprintf(stderr, "FAIL ConcurrentSetPalette\n"); return 1; }
+    fprintf(stderr, "ConcurrentSetClipper\n"); fflush(stderr);
+    if (testConcurrentSetClipper(hModule) != 0) { fprintf(stderr, "FAIL ConcurrentSetClipper\n"); return 1; }
+    fprintf(stderr, "ConcurrentSetPaletteAndRelease\n"); fflush(stderr);
+    if (testConcurrentSetPaletteAndRelease(hModule) != 0) { fprintf(stderr, "FAIL ConcurrentSetPaletteAndRelease\n"); return 1; }
+    fprintf(stderr, "ConcurrentSetClipperAndRelease\n"); fflush(stderr);
+    if (testConcurrentSetClipperAndRelease(hModule) != 0) { fprintf(stderr, "FAIL ConcurrentSetClipperAndRelease\n"); return 1; }
+    fprintf(stderr, "WindowReuseAcrossDirectDrawInstances\n"); fflush(stderr);
+    if (testWindowReuseAcrossDirectDrawInstances(hModule) != 0) { fprintf(stderr, "FAIL WindowReuseAcrossDirectDrawInstances\n"); return 1; }
+    fprintf(stderr, "WindowDestroyedBeforeDirectDrawRelease\n"); fflush(stderr);
+    if (testWindowDestroyedBeforeDirectDrawRelease(hModule) != 0) { fprintf(stderr, "FAIL WindowDestroyedBeforeDirectDrawRelease\n"); return 1; }
+    fprintf(stderr, "DirectDrawReleaseBeforeSurface\n"); fflush(stderr);
+    if (testDirectDrawReleaseBeforeSurface(hModule) != 0) { fprintf(stderr, "FAIL DirectDrawReleaseBeforeSurface\n"); return 1; }
+    fprintf(stderr, "SurfaceInitializeExisting\n"); fflush(stderr);
+    if (testSurfaceInitializeExisting(hModule) != 0) { fprintf(stderr, "FAIL SurfaceInitializeExisting\n"); return 1; }
+    fprintf(stderr, "SurfaceWrapperLifecycle\n"); fflush(stderr);
+    if (testSurfaceWrapperLifecycle(hModule) != 0) { fprintf(stderr, "FAIL SurfaceWrapperLifecycle\n"); return 1; }
+    fprintf(stderr, "PrimarySurfaceBackbuffers\n"); fflush(stderr);
+    if (testPrimarySurfaceBackbuffers(hModule) != 0) { fprintf(stderr, "FAIL PrimarySurfaceBackbuffers\n"); return 1; }
+    fprintf(stderr, "OldDirectDrawLifecycle\n"); fflush(stderr);
+    if (testOldDirectDrawLifecycle(hModule) != 0) { fprintf(stderr, "FAIL OldDirectDrawLifecycle\n"); return 1; }
+    fprintf(stderr, "PaletteClipperControlLifecycle\n"); fflush(stderr);
+    if (testPaletteClipperControlLifecycle(hModule) != 0) { fprintf(stderr, "FAIL PaletteClipperControlLifecycle\n"); return 1; }
+    fprintf(stderr, "SurfaceLockUnlock\n"); fflush(stderr);
+    if (testSurfaceLockUnlock(hModule) != 0) { fprintf(stderr, "FAIL SurfaceLockUnlock\n"); return 1; }
+    fprintf(stderr, "SurfaceBlit\n"); fflush(stderr);
+    if (testSurfaceBlit(hModule) != 0) { fprintf(stderr, "FAIL SurfaceBlit\n"); return 1; }
+    fprintf(stderr, "SurfaceFlip\n"); fflush(stderr);
+    if (testSurfaceFlip(hModule) != 0) { fprintf(stderr, "FAIL SurfaceFlip\n"); return 1; }
+    fprintf(stderr, "PrimarySurfaceFlip\n"); fflush(stderr);
+    if (testPrimarySurfaceFlip(hModule) != 0) { fprintf(stderr, "FAIL PrimarySurfaceFlip\n"); return 1; }
+    fprintf(stderr, "PrimarySurfaceFlipPalettized\n"); fflush(stderr);
+    if (testPrimarySurfaceFlipPalettized(hModule) != 0) { fprintf(stderr, "FAIL PrimarySurfaceFlipPalettized\n"); return 1; }
+    if (testGetPaletteAddRef(hModule) != 0) return 1;
+    if (testStressSharedPaletteClipper(hModule) != 0) return 1;
+
+    fprintf(stderr, "BlitPalettizedColors\n"); fflush(stderr);
+    if (testBlitPalettizedColors(hModule) != 0) { fprintf(stderr, "FAIL BlitPalettizedColors\n"); return 1; }
+    fprintf(stderr, "BlitFormatConversion\n"); fflush(stderr);
+    if (testBlitFormatConversion(hModule) != 0) { fprintf(stderr, "FAIL BlitFormatConversion\n"); return 1; }
+    fprintf(stderr, "BlitColorKey\n"); fflush(stderr);
+    if (testBlitColorKey(hModule) != 0) { fprintf(stderr, "FAIL BlitColorKey\n"); return 1; }
+    fprintf(stderr, "BlitRectClipping\n"); fflush(stderr);
+    if (testBlitRectClipping(hModule) != 0) { fprintf(stderr, "FAIL BlitRectClipping\n"); return 1; }
+    fprintf(stderr, "BlitClipper\n"); fflush(stderr);
+    if (testBlitClipper(hModule) != 0) { fprintf(stderr, "FAIL BlitClipper\n"); return 1; }
+    fprintf(stderr, "CreateSurfaceInvalidParams\n"); fflush(stderr);
+    if (testCreateSurfaceInvalidParams(hModule) != 0) { fprintf(stderr, "FAIL CreateSurfaceInvalidParams\n"); return 1; }
+    fprintf(stderr, "PASS: smoke tests passed\n");
+    FreeLibrary(hModule);
+    return 0;
+}

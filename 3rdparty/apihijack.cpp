@@ -13,30 +13,10 @@
 
 void __cdecl DefaultHook( PVOID dummy )
 {
-    __asm   pushad  // Save all general purpose registers
-
-    // Get return address, then subtract 5 (size of a CALL X instruction)
-    // The result points at a DLPD_IAT_STUB
-
-    // pointer math!  &dummy-1 really subtracts sizeof(PVOID)
-    PDWORD pRetAddr = (PDWORD)(&dummy - 1);
-
-    DLPD_IAT_STUB * pDLPDStub = (DLPD_IAT_STUB *)(*pRetAddr - 5);
-
-    pDLPDStub->count++;
-
-    #if 0
-    // Remove the above conditional to get a cheezy API trace from
-    // the loader process.  It's slow!
-    if ( !IMAGE_SNAP_BY_ORDINAL( pDLPDStub->pszNameOrOrdinal) )
-    {
-        //* OutputDebugString( "Called hooked function: " );
-        //* OutputDebugString( (PSTR)pDLPDStub->pszNameOrOrdinal );
-        //* OutputDebugString( "\n" );
-    }
-    #endif
-
-    __asm   popad   // Restore all general purpose registers
+    // Default stubs are not used (DLLHook.useDefault is always false).
+    // The original x86 assembly stub cannot be built with MinGW, so this is
+    // a plain no-op.
+    (void)dummy;
 }
 
 // This function must be __cdecl!!!
@@ -50,21 +30,21 @@ PIMAGE_IMPORT_DESCRIPTOR g_pFirstImportDesc;
 PIMAGE_NT_HEADERS PEHeaderFromHModule(HMODULE hModule)
 {
     PIMAGE_NT_HEADERS pNTHeader = 0;
-    
-    __try
-    {
-        if ( PIMAGE_DOS_HEADER(hModule)->e_magic != IMAGE_DOS_SIGNATURE )
-            __leave;
 
-        pNTHeader = PIMAGE_NT_HEADERS(PBYTE(hModule)
-                    + PIMAGE_DOS_HEADER(hModule)->e_lfanew);
-        
-        if ( pNTHeader->Signature != IMAGE_NT_SIGNATURE )
-            pNTHeader = 0;
-    }
-    __except( EXCEPTION_EXECUTE_HANDLER )
-    {       
-    }
+    if ( IsBadReadPtr(hModule, sizeof(IMAGE_DOS_HEADER)) )
+        return 0;
+
+    if ( PIMAGE_DOS_HEADER(hModule)->e_magic != IMAGE_DOS_SIGNATURE )
+        return 0;
+
+    pNTHeader = PIMAGE_NT_HEADERS(PBYTE(hModule)
+                + PIMAGE_DOS_HEADER(hModule)->e_lfanew);
+
+    if ( IsBadReadPtr(pNTHeader, sizeof(IMAGE_NT_HEADERS)) )
+        return 0;
+
+    if ( pNTHeader->Signature != IMAGE_NT_SIGNATURE )
+        pNTHeader = 0;
 
     return pNTHeader;
 }

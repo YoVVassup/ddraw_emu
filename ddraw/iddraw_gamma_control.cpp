@@ -1,14 +1,15 @@
 #include <ddraw/iddraw_gamma_control.hpp>
 #include <ddraw/iddraw_surface7.hpp>
+#include <ddraw/iddraw7.hpp>
 
 //////////////////////////////////////////////////////////////////////////
 
 DDrawImplementPointerTables(LPDIRECTDRAWGAMMACONTROL, CDirectDrawGammaControl, 128);
 
 #if DDRAW_PROXY
-CDirectDrawGammaControl::CDirectDrawGammaControl(LPDIRECTDRAWGAMMACONTROL lpDDGammaControl, CDDrawBaseClass* parentObject)
+CDirectDrawGammaControl::CDirectDrawGammaControl(LPDIRECTDRAWGAMMACONTROL lpDDGammaControl)
 #else
-CDirectDrawGammaControl::CDirectDrawGammaControl(CDirectDraw7* directDraw, CDDrawBaseClass* parentObject)
+CDirectDrawGammaControl::CDirectDrawGammaControl(CDirectDraw7* directDraw)
 #endif // DDRAW_PROXY
 {
 	DDrawInterfaceConstructorProlog(IDirectDrawGammaControl);
@@ -16,8 +17,6 @@ CDirectDrawGammaControl::CDirectDrawGammaControl(CDirectDraw7* directDraw, CDDra
 #if DDRAW_PROXY
 	m_iddrawGammaControl = lpDDGammaControl;
 #else
-	m_directDraw = NULL;
-	m_surface = NULL;
 
 	initializeInternal(reinterpret_cast<LPDIRECTDRAW>(directDraw));
 #endif // DDRAW_PROXY
@@ -41,7 +40,7 @@ HRESULT CDirectDrawGammaControl::initializeInternal(LPDIRECTDRAW lpDD/*, DWORD d
 #if DDRAW_PROXY
 	hResult = DDERR_UNSUPPORTED;
 #else
-	m_directDraw = reinterpret_cast<CDirectDraw7*>(lpDD);
+	(void)lpDD;
 	hResult = DD_OK;
 #endif // DDRAW_PROXY
 

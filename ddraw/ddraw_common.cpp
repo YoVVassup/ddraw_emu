@@ -436,7 +436,7 @@ Int32s DirectDraw::objectToString(const LPDDSURFACEDESC2 lpDDSurfaceDesc2, Char*
 	#define HasFlag(Flag) ((lpDDSurfaceDesc2->dwFlags & Flag) == Flag)
 	
 	#define PrintMember(Name, Type) \
-		length += sprintf_s((buffer + length), (size - length), "; "#Name" = "Type, lpDDSurfaceDesc2->Name) 
+		length += sprintf_s((buffer + length), (size - length), "; " #Name " = " Type, lpDDSurfaceDesc2->Name)
 
 	#define PrintMemberCustom(Name) \
 		length += sprintf_s((buffer + length), (size - length), "; "#Name" = ("); \
@@ -755,7 +755,7 @@ Int32s DirectDraw::objectToString(HWND hWnd, Char* buffer, Int32s size)
 
 	DWORD dwThreadId = ::GetWindowThreadProcessId(hWnd, NULL);
 
-	return sprintf_s(buffer, size, "Caption = '%s'; Class = '%s'; Handle = 0x%p; ThreadId = 0x%p; WndProc = 0x%p; ClientRect = (%s); Style = 0x%.8X; StyleEx = 0x%.8X", 
+	return sprintf_s(buffer, size, "Caption = '%s'; Class = '%s'; Handle = 0x%p; ThreadId = 0x%.8X; WndProc = 0x%p; ClientRect = (%s); Style = 0x%.8X; StyleEx = 0x%.8X", 
 		szWindowCaption, wcWindow.lpszClassName, hWnd, dwThreadId, wcWindow.lpfnWndProc, clientRect, wiWindow.dwStyle, wiWindow.dwExStyle);
 }
 

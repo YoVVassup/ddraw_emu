@@ -1,4 +1,7 @@
 #include <ddraw/ddraw_shader.hpp>
+#if DDRAW_OPENGL
+	#include <ddraw/gl_render_context.hpp>
+#endif // DDRAW_OPENGL
 
 #include "resource.h"
 
@@ -51,26 +54,33 @@ Bool ShaderInfo::initialize(const Char* name, Int32u resourceId)
 		*(shaderObjectList[i]) = shaderObject;
 
 		Bool shaderLoaded;
-		if (!Utils::isFileExists(fullPath))
+		DDrawDebugLog("Loading shader from resources...");
+
+		Char shaderBuffer[4096];
+		Int32s shaderSize = Utils::loadResource(MAKEINTRESOURCE(resourceId + i), shaderBuffer, sizeof(shaderBuffer));
+
+		if ((shaderSize <= 0) || (shaderSize >= (Int32s)sizeof(shaderBuffer)))
 		{
-			DDrawDebugLog("Shader not found, searching in resources...");
-			
-			Char shaderBuffer[1024];
-			Int32s shaderSize = Utils::loadResource(MAKEINTRESOURCE(resourceId + i), shaderBuffer, sizeof(shaderBuffer));
-			
-			if (shaderSize <= 0)
-			{
-				DDrawErrorLog("Unable to load shader %s%s from resources!", name, fileExtList[i]);
-				return False;
-			}
+			DDrawErrorLog("Unable to load shader %s%s from resources!", name, fileExtList[i]);
+			return False;
+		}
 
-			FILE* outputFile = fopen(fullPath, "w");
-			fwrite(shaderBuffer, shaderSize, 1, outputFile);
-			fclose(outputFile);
+		DxEmu::ensureOutputDirectories();
+		FILE* outputFile = fopen(fullPath, "w");
+		if (outputFile == NULL)
+		{
+			DDrawErrorLog("Unable to create shader file %s!", fullPath);
+		}
+		else
+		{
+			const size_t written = fwrite(shaderBuffer, 1, static_cast<size_t>(shaderSize), outputFile);
+			const int closeResult = fclose(outputFile);
+			if ((written != static_cast<size_t>(shaderSize)) || (closeResult != 0))
+				DDrawErrorLog("Unable to write shader file %s!", fullPath);
+		}
 
-			shaderBuffer[shaderSize] = '\0';
-			shaderLoaded = shaderObject->loadFromString(shaderBuffer, shaderTypeList[i]);
-		} else shaderLoaded = shaderObject->loadFromFile(fullPath, shaderTypeList[i]);
+		shaderBuffer[shaderSize] = '\0';
+		shaderLoaded = shaderObject->loadFromString(shaderBuffer, shaderTypeList[i]);
 
 		if (!shaderLoaded)
 		{
@@ -78,11 +88,24 @@ Bool ShaderInfo::initialize(const Char* name, Int32u resourceId)
 			return False;
 		}
 
-		assert(shaderObject->compile());
-		assert(programObject->attach(*shaderObject));
+		if (!shaderObject->compile())
+		{
+			DDrawErrorLog("Unable to compile shader %s! Shader extensions may be unavailable.", name);
+			return False;
+		}
+
+		if (!programObject->attach(*shaderObject))
+		{
+			DDrawErrorLog("Unable to attach shader %s!", name);
+			return False;
+		}
 	}
 
-	assert(programObject->link());
+	if (!programObject->link())
+	{
+		DDrawErrorLog("Unable to link shader %s!", name);
+		return False;
+	}
 	//assert(programObject->bind());
 	//assert(programObject->unbind());
 
@@ -106,7 +129,6 @@ Bool ShaderInfo::release()
 #if DDRAW_OPENGL
 
 	delete[] this->name;
-	delete[] this->locationList;
 
 	delete this->glProgramObject;
 	delete this->glVertexShaderObject;
@@ -179,15 +201,8 @@ static Void decorateShaderName(Char* name, Char* output, Int32u maxSize)
 	*output = '\0';
 }
 
-Bool ShaderBank::initialize()
+Bool ShaderBank::initializeEntries()
 {
-	DDrawDebugLog("Initializing shader bank...");
-
-	Utils::eraseMemory(this, sizeof(*this));
-	InitMutex(&csLockGuard);
-
-	acquireAccess();
-
 	Char decoratedName[128];
 	#define InitShader(Name) \
 		decorateShaderName(#Name, decoratedName, sizeof(decoratedName)); \
@@ -198,6 +213,24 @@ Bool ShaderBank::initialize()
 	#undef InitShader
 
 	this->initialized = True;
+	return True;
+}
+
+Bool ShaderBank::initialize()
+{
+	DDrawDebugLog("Initializing shader bank...");
+
+	Utils::eraseMemory(this, sizeof(*this));
+	InitMutex(&csLockGuard);
+
+	acquireAccess();
+
+	#if DDRAW_OPENGL
+		this->glContext = wglGetCurrentContext();
+		this->glContextGeneration = GLRenderContext::getContextGeneration();
+	#endif
+
+	initializeEntries();
 	releaseAccess();
 	return True;
 }
@@ -234,7 +267,23 @@ Bool ShaderBank::releaseAccess()
 ShaderInfo& ShaderBank::getEntry(EntryName name)
 {
 	if (!this->initialized)
-		this->initialized = initialize();
+		initialize();
+	#if DDRAW_OPENGL
+	else if ((this->glContext != wglGetCurrentContext()) ||
+		(this->glContextGeneration != GLRenderContext::getContextGeneration()))
+	{
+		// GL program handles belong to the previous context. Reload the shaders
+		// in the current context. The generation check also catches a reused
+		// HGLRC handle after the old context was destroyed.
+		DDrawDebugLog("OpenGL context changed, reloading shaders...");
+		for (Int32u i = 0; i < GetArrayLength(this->entryList); i++)
+			this->entryList[i].release();
+
+		this->glContext = wglGetCurrentContext();
+		this->glContextGeneration = GLRenderContext::getContextGeneration();
+		initializeEntries();
+	}
+	#endif
 
 	return this->entryList[name];
 }

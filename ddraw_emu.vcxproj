@@ -19,10 +19,12 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <CharacterSet>NotSet</CharacterSet>
+    <PlatformToolset>v145</PlatformToolset>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <CharacterSet>NotSet</CharacterSet>
+    <PlatformToolset>v145</PlatformToolset>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="ExtensionSettings">
@@ -36,10 +38,10 @@
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
     <_ProjectFileVersion>10.0.40219.1</_ProjectFileVersion>
-    <OutDir Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">D:\Games\BS\</OutDir>
+    <OutDir Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">$(ProjectDir)bin\$(Configuration)\</OutDir>
     <IntDir Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Build\Debug\</IntDir>
     <LinkIncremental Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</LinkIncremental>
-    <OutDir Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">D:\Games\State of War\</OutDir>
+    <OutDir Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">$(ProjectDir)bin\$(Configuration)\</OutDir>
     <IntDir Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Build\Release\</IntDir>
     <LinkIncremental Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">false</LinkIncremental>
     <CodeAnalysisRuleSet Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">AllRules.ruleset</CodeAnalysisRuleSet>
@@ -54,19 +56,19 @@
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <Optimization>Disabled</Optimization>
-      <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;_USRDLL;_CRT_SECURE_NO_WARNINGS;NOMINMAX;WIN32_WINNT=0x0601;DXEMU_DEBUG=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <MinimalRebuild>true</MinimalRebuild>
       <BasicRuntimeChecks>EnableFastChecks</BasicRuntimeChecks>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <WarningLevel>Level4</WarningLevel>
       <DebugInformationFormat>EditAndContinue</DebugInformationFormat>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)3rdparty\;$(SolutionDir)..\CMFramework\include\;$(SolutionDir)..\GLBind\include\</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)3rdparty\</AdditionalIncludeDirectories>
       <EnableEnhancedInstructionSet>StreamingSIMDExtensions2</EnableEnhancedInstructionSet>
       <ExceptionHandling>Sync</ExceptionHandling>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>delayimp.lib;psapi.lib;dbghelp.lib;ddraw.lib;dxguid.lib;amstrmid.lib;GLBind.lib;ComCtl32.lib;Gdiplus.lib;libcmtd.lib;CMFrameworkD.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>delayimp.lib;psapi.lib;dbghelp.lib;ddraw.lib;dxguid.lib;amstrmid.lib;opengl32.lib;ComCtl32.lib;Gdiplus.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OutputFile>$(TargetPath)</OutputFile>
       <ModuleDefinitionFile>ddraw_emu.def</ModuleDefinitionFile>
       <GenerateDebugInformation>true</GenerateDebugInformation>
@@ -75,8 +77,7 @@
       <ImportLibrary>$(OutDir)ddraw.lib</ImportLibrary>
       <TargetMachine>MachineX86</TargetMachine>
       <DelayLoadDLLs>user32.dll;GDI32.dll;Gdiplus.dll;opengl32.dll</DelayLoadDLLs>
-      <AdditionalLibraryDirectories>$(SolutionDir)3rdparty\DirectX8\lib\;$(SolutionDir)3rdparty\DirectX7\lib\;$(SolutionDir)..\CMFramework\Bin\;$(SolutionDir)..\GLBind\lib</AdditionalLibraryDirectories>
-      <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
+      <AdditionalLibraryDirectories>$(SolutionDir)3rdparty\DirectX8\lib\;$(SolutionDir)3rdparty\DirectX7\lib\</AdditionalLibraryDirectories>
     </Link>
     <Manifest>
       <AdditionalManifestFiles> %(AdditionalManifestFiles)</AdditionalManifestFiles>
@@ -87,14 +88,14 @@
       <Optimization>Full</Optimization>
       <InlineFunctionExpansion>OnlyExplicitInline</InlineFunctionExpansion>
       <OmitFramePointers>true</OmitFramePointers>
-      <PreprocessorDefinitions>WIN32;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;_WINDOWS;_USRDLL;_CRT_SECURE_NO_WARNINGS;NOMINMAX;WIN32_WINNT=0x0601;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <StringPooling>true</StringPooling>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <WarningLevel>Level4</WarningLevel>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)3rdparty\;$(SolutionDir)..\CMFramework\include\;$(SolutionDir)..\GLBind\include\</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)3rdparty\</AdditionalIncludeDirectories>
       <EnableEnhancedInstructionSet>StreamingSIMDExtensions2</EnableEnhancedInstructionSet>
       <ExceptionHandling>Sync</ExceptionHandling>
       <IntrinsicFunctions>true</IntrinsicFunctions>
@@ -103,7 +104,7 @@
       <WholeProgramOptimization>true</WholeProgramOptimization>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>delayimp.lib;psapi.lib;dbghelp.lib;ddraw.lib;dxguid.lib;amstrmid.lib;GLBind.lib;ComCtl32.lib;Gdiplus.lib;libcmt.lib;CMFramework.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>delayimp.lib;psapi.lib;dbghelp.lib;ddraw.lib;dxguid.lib;amstrmid.lib;opengl32.lib;ComCtl32.lib;Gdiplus.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OutputFile>$(TargetPath)</OutputFile>
       <ModuleDefinitionFile>ddraw_emu.def</ModuleDefinitionFile>
       <GenerateDebugInformation>true</GenerateDebugInformation>
@@ -113,8 +114,7 @@
       <ImportLibrary>$(OutDir)ddraw_emu.lib</ImportLibrary>
       <TargetMachine>MachineX86</TargetMachine>
       <DelayLoadDLLs>user32.dll;GDI32.dll;Gdiplus.dll;opengl32.dll</DelayLoadDLLs>
-      <AdditionalLibraryDirectories>$(SolutionDir)3rdparty\DirectX8\lib\;$(SolutionDir)3rdparty\DirectX7\lib\;$(SolutionDir)..\CMFramework\Bin\;$(SolutionDir)..\GLBind\lib</AdditionalLibraryDirectories>
-      <IgnoreAllDefaultLibraries>true</IgnoreAllDefaultLibraries>
+      <AdditionalLibraryDirectories>$(SolutionDir)3rdparty\DirectX8\lib\;$(SolutionDir)3rdparty\DirectX7\lib\</AdditionalLibraryDirectories>
       <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
     </Link>
     <Manifest>
@@ -123,7 +123,9 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="3rdparty\apihijack.cpp" />
+    <ClCompile Include="3rdparty\glbind.cpp" />
     <ClCompile Include="ddraw\ddraw_common.cpp" />
+    <ClCompile Include="ddraw\ddraw_surface_blit.cpp" />
     <ClCompile Include="ddraw\ddraw_main.cpp" />
     <ClCompile Include="ddraw\ddraw_shader.cpp" />
     <ClCompile Include="ddraw\gl_program.cpp" />
@@ -159,6 +161,10 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="3rdparty\apihijack.h" />
+    <ClInclude Include="3rdparty\GL\glbind.h" />
+    <ClInclude Include="dxemu\dxemu_base_class.hpp" />
+    <ClInclude Include="dxemu\dxemu_common.hpp" />
+    <ClInclude Include="dxemu\dxemu_interface_wrapper.hpp" />
     <ClInclude Include="ddraw\ddraw_common.hpp" />
     <ClInclude Include="ddraw\ddraw_main.hpp" />
     <ClInclude Include="ddraw\ddraw_shader.hpp" />

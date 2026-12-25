@@ -51,7 +51,7 @@ struct DLLHook
     bool useDefault;
     void* defaultFunction;
 
-    FunctionHook hookList[];
+    FunctionHook hookList[8];
 };
 
 // Hook functions one or more DLLs.

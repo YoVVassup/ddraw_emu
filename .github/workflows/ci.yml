@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - config: debug
+            dir: Debug
+          - config: release
+            dir: Release
+    env:
+      # GitHub runners have no GPU. Use Mesa's software renderer so the
+      # shader-based blit tests can run.
+      GALLIUM_DRIVER: llvmpipe
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW32
+          update: true
+          install: mingw-w64-i686-gcc
+
+      - name: Install Mesa software OpenGL
+        shell: pwsh
+        run: |
+          $ProgressPreference = "SilentlyContinue"
+          $mesaUrl = "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z"
+          Invoke-WebRequest -Uri $mesaUrl -OutFile mesa.7z
+          & "$env:ProgramFiles\7-Zip\7z.exe" x mesa.7z -oMesa -y | Out-Null
+          $target = "Build/mingw-${{ matrix.dir }}"
+          New-Item -ItemType Directory -Force -Path $target | Out-Null
+          # Put Mesa next to the smoke test executable so Windows loads it
+          # instead of the system OpenGL 1.1 library.
+          Copy-Item Mesa/x86/opengl32.dll, Mesa/x86/libgallium_wgl.dll $target
+
+      - name: Build and run smoke tests
+        run: MINGW_ROOT=/mingw32 ./build.sh ${{ matrix.config }}
