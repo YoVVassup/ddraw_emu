@@ -29,6 +29,10 @@ See `TODO.txt` for comprehensive game list and known issues per title.
 
 ## Architecture
 
+For a detailed walkthrough of how DirectDraw calls are translated to OpenGL
+(surface memory and textures, framebuffers, blits, color keys, palettes,
+clippers, shaders, presentation and tests), see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ### Key Components
 
 - **DDraw Module** (`ddraw/`): DirectDraw API implementation
@@ -212,12 +216,12 @@ Format rules:
 
 ### Shaders (`./DxEmu/Shaders/`)
 
-`DXEMU_PATH_DDRAW_SHADER` points to `./DxEmu/Shaders/`, relative to the game's current working directory. DxEmu checks these files before its built-in shader resources:
+`DXEMU_PATH_DDRAW_SHADER` points to `./DxEmu/Shaders/`, relative to the game's current working directory. DxEmu loads the shaders from its embedded resources in `ddraw_emu.rc` and writes a readable copy to:
 
 - `./DxEmu/Shaders/surface_blit_shader.vert`
 - `./DxEmu/Shaders/surface_blit_shader.frag`
 
-If a file exists, DxEmu loads and compiles it, which allows shader changes without rebuilding `ddraw.dll`. If a file is missing, DxEmu loads the shader from its embedded resource and writes it to this path for later inspection or editing. DxEmu creates `./DxEmu/Shaders/` automatically. If the file cannot be created or written, DxEmu logs an error and uses the shader from its embedded resource.
+These files are for inspection only; DxEmu overwrites them at each load and does not read them back. To change a shader, edit the RCDATA resource in `ddraw_emu.rc` and rebuild `ddraw.dll`. DxEmu creates `./DxEmu/Shaders/` automatically. If the file cannot be created or written, DxEmu logs an error and still uses the shader from its embedded resource.
 
 ## Installation
 
@@ -241,7 +245,7 @@ To debug through these logs:
 2. Open `./DxEmu/Logs/ddraw.log` in the game's working directory. You can also attach a debugger (Visual Studio **Debug > Attach to Process**, WinDbg) or run Sysinternals **DebugView** to see `OutputDebugStringA` lines live.
 3. Filter for `[DirectDraw]`, `[DxEmu]`, `[$DebugOutput ...]` or `$OpenGL` to find API calls, errors and messages from the game.
 4. If the log file is missing, check that the game's working directory is writable; logging does not stop the game when the file cannot be opened.
-5. For visual issues, enable `surfaceSnapshots` in `dxemu.ini` (debug build) and inspect `./DxEmu/SurfaceSnapshots/`. For shader issues, inspect or edit files in `./DxEmu/Shaders/` as described above.
+5. For visual issues, enable `surfaceSnapshots` in `dxemu.ini` (debug build) and inspect `./DxEmu/SurfaceSnapshots/`. For shader issues, inspect the files in `./DxEmu/Shaders/` as described above; to change a shader, edit `ddraw_emu.rc` and rebuild.
 
 ## Implementation Details
 
@@ -283,7 +287,7 @@ See `TODO.txt` for game-specific workarounds and issues.
 
 ## Development Guide
 
-For contributing to DxEmu, see `.github/copilot-instructions.md` for architecture patterns, development workflows, and code conventions.
+For contributing to DxEmu, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the rendering pipeline and [`.github/copilot-instructions.md`](.github/copilot-instructions.md) for architecture patterns, development workflows, and code conventions.
 
 ### Adding a New Method
 1. Declare in `ddraw/iddraw*.hpp`
@@ -295,7 +299,7 @@ For contributing to DxEmu, see `.github/copilot-instructions.md` for architectur
 1. Build the debug DLL (`./build.sh debug`) and run the game; verbose API logs and errors go to `OutputDebugStringA` and to `./DxEmu/Logs/ddraw.log` automatically.
 2. Read `./DxEmu/Logs/ddraw.log` to inspect API traces, errors and captured game `OutputDebugStringA` output. The folder and file are created automatically.
 3. Enable `surfaceSnapshots` in `dxemu.ini` (debug build) and inspect `./DxEmu/SurfaceSnapshots/`.
-4. Inspect or edit `./DxEmu/Shaders/surface_blit_shader.vert` and `.frag`; DxEmu creates `./DxEmu/Shaders/` automatically.
+4. Inspect `./DxEmu/Shaders/surface_blit_shader.vert` and `.frag` to see the compiled shader text; DxEmu creates `./DxEmu/Shaders/` automatically. To change the shader, edit the RCDATA resources in `ddraw_emu.rc` and rebuild.
 5. Test with a specific game from `TODO.txt` list.
 
 ## Performance
@@ -326,7 +330,7 @@ Copyright © 2026 Gabriel Max (dev.zetta@gmail.com)
 
 - DirectDraw 7 Documentation: [MSDN](https://docs.microsoft.com/en-us/windows/win32/directdraw/directdraw)
 - Game Compatibility: See `TODO.txt` for per-game notes and workarounds
-- Architecture: See `.github/copilot-instructions.md` for implementation patterns
+- Architecture: See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the DirectDraw to OpenGL emulation works, and `.github/copilot-instructions.md` for implementation patterns
 
 ## Contributing
 
