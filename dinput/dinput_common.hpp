@@ -1,7 +1,7 @@
 #pragma once
 
 #include <dxemu/dxemu_common.hpp>
-#include <DirectX8/include/dinput.h>
+#include <directx8/include/dinput.h>
 
 //////////////////////////////////////////////////////////////////////////
 

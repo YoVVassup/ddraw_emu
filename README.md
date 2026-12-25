@@ -65,12 +65,33 @@ Build with exactly one rendering backend enabled via defines in `ddraw/ddraw_com
 
 ### Requirements
 - **MinGW-w64 i686** (from MSYS2, `C:\msys64\mingw32`) or **Visual Studio 2010+**
-- **DirectX 7/8 headers** (included in `3rdparty/`)
+- **Git submodules** in `3rdparty/` (DirectDraw 7 header, DirectX 8 header, glad)
 - Windows SDK for Win32 APIs
 
 External libraries `CMFramework` and `GLBind` are no longer needed. Their
 replacements are in the repository: `dxemu/` (types, config, logging, COM base)
-and `3rdparty/GL/glbind.h` + `3rdparty/glbind.cpp` (OpenGL extension loader).
+and `ddraw/gl_loader.cpp` with glad (OpenGL and WGL extension loader).
+
+Third-party headers and tools are Git submodules in `3rdparty/`:
+
+- `3rdparty/directdraw` — DirectDraw 7 headers (`Olde-Skuul/directdraw`)
+- `3rdparty/directx8` — DirectX 8 headers (`edgeforce/directx8`)
+- `3rdparty/glad` — glad generator (`dav1dde/glad`, branch `glad2`)
+
+The glad loader files in `3rdparty/glad_generated/` are stored in the repository.
+Regenerate them from the submodule with Python and Jinja2:
+
+```
+PYTHONPATH=3rdparty/glad python -m glad --quiet --api "gl:compatibility=4.6,wgl:compatibility=1.0" --out-path 3rdparty/glad_generated c --loader
+```
+
+After cloning, initialize the submodules before you build:
+
+```
+git submodule update --init --recursive
+```
+
+Or clone with `git clone --recursive`.
 
 ### Build Steps (MinGW-w64, verified)
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <dxemu/dxemu_common.hpp>
-#include <DirectX7/include/ddraw.h>
+#include <directdraw/Include/ddraw.h>
 
 //////////////////////////////////////////////////////////////////////////
 
@@ -35,8 +35,14 @@
 #else
 	#if DDRAW_OPENGL
 		#if 1
-			#include <GL/glbind.h>
-			//#pragma comment(lib, "GLBind.lib")
+			#include <glad/gl.h>
+			#include <glad/wgl.h>
+			extern "C" {
+				BOOL WINAPI wglSwapBuffers(HDC hDC);
+				BOOL WINAPI wglChoosePixelFormat(HDC hDC, const PIXELFORMATDESCRIPTOR* pixelFormatDescriptor);
+				BOOL WINAPI wglSetPixelFormat(HDC hDC, int iPixelFormat, const PIXELFORMATDESCRIPTOR* pixelFormatDescriptor);
+			}
+			Bool initializeOpenGLLoader();
 		#else
 			#include <GL/gl.h>
 			//#pragma comment(lib, "opengl32.lib")

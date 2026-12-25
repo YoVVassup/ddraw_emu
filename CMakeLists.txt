@@ -6,7 +6,7 @@ if(CMAKE_GENERATOR MATCHES "^Visual Studio" AND NOT CMAKE_GENERATOR_PLATFORM)
     set(CMAKE_GENERATOR_PLATFORM Win32 CACHE STRING "Target platform" FORCE)
 endif()
 
-project(ddraw_emu LANGUAGES CXX RC)
+project(ddraw_emu LANGUAGES C CXX RC)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(FATAL_ERROR
@@ -23,7 +23,9 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 set(DDRAW_SOURCES
     3rdparty/apihijack.cpp
-    3rdparty/glbind.cpp
+    3rdparty/glad_generated/src/gl.c
+    3rdparty/glad_generated/src/wgl.c
+    ddraw/gl_loader.cpp
     dxemu/dxemu_base_class.cpp
     dxemu/dxemu_common.cpp
     ddraw/ddraw_common.cpp
@@ -79,6 +81,7 @@ endif()
 target_include_directories(ddraw_emu PRIVATE
     "${CMAKE_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/3rdparty"
+    "${CMAKE_SOURCE_DIR}/3rdparty/glad_generated/include"
 )
 
 target_compile_definitions(ddraw_emu PRIVATE

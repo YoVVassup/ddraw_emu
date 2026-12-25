@@ -1,7 +1,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
-#include <DirectX7/include/ddraw.h>
+#include <directdraw/Include/ddraw.h>
 
 #include "test_temp_dir.hpp"
 

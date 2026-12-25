@@ -64,11 +64,6 @@ extern HINSTANCE g_hInstance;
 static CHAR szDebugOutputBuffer[65536];
 static DWORD dwDebugOutputLength = 0;
 
-#if DDRAW_OPENGL
-	static GLvoid glbindPrint(const GLchar* msg) {DDrawDebugLog("$OpenGL %s", msg);}
-#elif DDRAW_DIRECT3D
-
-#endif // DDRAW_OPENGL
 
 //////////////////////////////////////////////////////////////////////////
 
@@ -318,7 +313,7 @@ HRESULT WINAPI DirectDrawCreateEx(GUID FAR * lpGUID, LPVOID *lplpDD, REFIID iid,
 	*lplpDD = reinterpret_cast<LPVOID>(lpOutput);
 #else
 	static Bool initialized = False;
-	static Bool glbindReady = False;
+	static Bool openGLLoaderReady = False;
 	if (!initialized)
 	{
 		initialized = True;
@@ -330,16 +325,15 @@ HRESULT WINAPI DirectDrawCreateEx(GUID FAR * lpGUID, LPVOID *lplpDD, REFIID iid,
 		::InitCommonControlsEx(&iccEx);
 
 		#if DDRAW_OPENGL
-			glbind_set_callback(glbindPrint);
-			glbindReady = (glbind_init(NULL, GLBIND_VERSION_ALL, GLBIND_VENDOR_ALL, (GLBIND_OPTION_CREATE_CONTEXT | GLBIND_OPTION_DRIVER_OPENGL)) == 0);
-			if (!glbindReady)
+			openGLLoaderReady = initializeOpenGLLoader();
+			if (!openGLLoaderReady)
 				DDrawErrorLog("Unable to initialize OpenGL extensions!");
 		#elif DDRAW_DIRECT3D
-			glbindReady = True;
+			openGLLoaderReady = True;
 		#endif
 	}
 
-	if (!glbindReady)
+	if (!openGLLoaderReady)
 	{
 		if (lplpDD != NULL)
 			*lplpDD = NULL;

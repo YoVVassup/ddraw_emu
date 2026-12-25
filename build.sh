@@ -8,6 +8,7 @@ cd "$(dirname "$0")"
 MINGW_ROOT="${MINGW_ROOT:-/c/msys64/mingw32}"
 export PATH="$MINGW_ROOT/bin:$PATH"
 CXX="$MINGW_ROOT/bin/g++"
+CC="$MINGW_ROOT/bin/gcc"
 WINDRES="$MINGW_ROOT/bin/windres"
 
 case "${1:-release}" in
@@ -33,12 +34,16 @@ OUT_DIR="bin/mingw/$DIR"
 OBJ_DIR="Build/mingw-$DIR"
 mkdir -p "$OUT_DIR" "$OBJ_DIR"
 
-CXXFLAGS="-std=gnu++11 -m32 -fno-strict-aliasing -fpermissive -w $OPT $DEFINES -I. -I3rdparty"
+INCLUDES="-I. -I3rdparty -I3rdparty/glad_generated/include"
+CXXFLAGS="-std=gnu++11 -m32 -fno-strict-aliasing -fpermissive -w $OPT $DEFINES $INCLUDES"
+CFLAGS="-std=gnu11 -m32 -w $OPT $DEFINES $INCLUDES"
 RESFLAGS="-I. -I3rdparty -O coff --target=pe-i386"
 
 SOURCES=(
     3rdparty/apihijack.cpp
-    3rdparty/glbind.cpp
+    3rdparty/glad_generated/src/gl.c
+    3rdparty/glad_generated/src/wgl.c
+    ddraw/gl_loader.cpp
     dxemu/dxemu_base_class.cpp
     dxemu/dxemu_common.cpp
     ddraw/ddraw_common.cpp
@@ -72,7 +77,11 @@ OBJS=()
 for src in "${SOURCES[@]}"; do
     obj="$OBJ_DIR/${src//\//_}"
     obj="${obj%.cpp}.o"
-    if ! $CXX $CXXFLAGS -c "$src" -o "$obj" 2> "$obj.log"; then
+    case "$src" in
+        *.c) compiler="$CC"; flags="$CFLAGS" ;;
+        *) compiler="$CXX"; flags="$CXXFLAGS" ;;
+    esac
+    if ! $compiler $flags -c "$src" -o "$obj" 2> "$obj.log"; then
         echo "FAILED: $src"
         cat "$obj.log"
         exit 1
@@ -103,7 +112,7 @@ ls -la "$OUT_DIR/ddraw.dll"
 # Build and run the smoke test against the newly built DLL.
 SMOKE_EXE="$OBJ_DIR/ddraw_smoke_test.exe"
 echo "Building smoke test..."
-$CXX $CXXFLAGS -I3rdparty tests/smoke_test.cpp -o "$SMOKE_EXE" \
+$CXX $CXXFLAGS tests/smoke_test.cpp -o "$SMOKE_EXE" \
     -static "$MINGW_ROOT/lib/libwinpthread.a" -ldxguid -luser32
 
 echo "Running smoke test..."

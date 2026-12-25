@@ -1,0 +1,12 @@
+[submodule "3rdparty/directx8"]
+	path = 3rdparty/directx8
+	url = https://github.com/edgeforce/directx8.git
+	branch = msdx8
+[submodule "3rdparty/directdraw"]
+	path = 3rdparty/directdraw
+	url = https://github.com/Olde-Skuul/directdraw.git
+	branch = main
+[submodule "3rdparty/glad"]
+	path = 3rdparty/glad
+	url = https://github.com/dav1dde/glad.git
+	branch = glad2

@@ -493,9 +493,6 @@ Bool GLRenderContext::swapBuffers()
 
 Bool GLRenderContext::checkExtension(const Char* extension)
 {
-#if 0
-	return (glbind_check_extension(extension) == GL_TRUE);
-#else
 	if (extension == NULL)
 		return False;
 
@@ -534,7 +531,6 @@ Bool GLRenderContext::checkExtension(const Char* extension)
 	}
 
 	return False;
-#endif
 }
 
 #endif // DDRAW_OPENGL

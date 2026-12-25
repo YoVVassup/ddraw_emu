@@ -38,7 +38,7 @@ textures into FBOs with OpenGL. Only the present step draws to the window.
 | `dxemu/` | Shared code: base COM class, logging, configuration (`dxemu.ini`), helpers, interface macros |
 | `dinput/` | DirectInput pass-through/stub (hooks `DirectInput8Create`, `DirectInputCreateA/W/Ex`) |
 | `dshow/` | DirectShow stub |
-| `3rdparty/` | DirectX 7 headers, API hooking (`apihijack.cpp`), OpenGL loader (`glbind.cpp`, `GL/glbind.h`) |
+| `3rdparty/` | Git submodules: DirectDraw 7 headers (`directdraw`), DirectX 8 headers (`directx8`), glad (`glad`); generated glad loader (`glad_generated/`), API hooking (`apihijack.cpp`) |
 | `tests/` | In-process smoke test and game visual regression test |
 | `build.sh`, `CMakeLists.txt`, `ddraw_emu.vcxproj` | MinGW, CMake and Visual Studio builds |
 | `.github/workflows/ci.yml` | CI: Debug and Release build + smoke tests on Windows with Mesa software OpenGL |
@@ -133,8 +133,10 @@ backbuffer size.
 window with a 24-bit color buffer, 8-bit alpha and a 16-bit depth buffer. It
 tries `wglChoosePixelFormatARB` / `wglCreateContextAttribsARB` when available
 and falls back to the legacy `ChoosePixelFormat` / `wglCreateContext`. OpenGL
-entry points above 1.1 are loaded at runtime by `3rdparty/glbind.cpp`
-(`glbind.h` declares the pointers).
+entry points and WGL extensions are loaded at runtime by glad
+(`3rdparty/glad_generated/`). `ddraw/gl_loader.cpp` creates a temporary WGL
+context, calls `gladLoaderLoadWGL` and `gladLoaderLoadGL`, checks the required
+extensions, and destroys the temporary context.
 
 The overlay window is a layered popup
 (`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT`)
