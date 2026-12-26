@@ -4148,6 +4148,142 @@ static int testBlitPalettizedColors(HMODULE hModule)
     return exitCode;
 }
 
+static int testBlitDifferentPalettes(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeBlitDifferentPalettesWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    IDirectDrawPalette* srcPalette = NULL;
+    IDirectDrawPalette* dstPalette = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        // Source palette: red, green, blue, white, and an unmatched color.
+        PALETTEENTRY srcEntries[256];
+        memset(srcEntries, 0, sizeof(srcEntries));
+        srcEntries[1].peRed = 255;
+        srcEntries[2].peGreen = 255;
+        srcEntries[3].peBlue = 255;
+        srcEntries[4].peRed = 255; srcEntries[4].peGreen = 255; srcEntries[4].peBlue = 255;
+        srcEntries[5].peRed = 0x12; srcEntries[5].peGreen = 0x34; srcEntries[5].peBlue = 0x56;
+        if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT | DDPCAPS_INITIALIZE | DDPCAPS_ALLOW256,
+            srcEntries, &srcPalette, NULL)) || srcPalette == NULL) break;
+
+        // Destination palette: other indices and duplicate colors.
+        // First match wins: red at 3, green at 2, blue at 1, white at 6.
+        PALETTEENTRY dstEntries[256];
+        memset(dstEntries, 0, sizeof(dstEntries));
+        dstEntries[1].peBlue = 255;
+        dstEntries[2].peGreen = 255;
+        dstEntries[3].peRed = 255;
+        dstEntries[4].peRed = 255; // duplicate of index 3
+        dstEntries[5].peGreen = 255; // duplicate of index 2
+        dstEntries[6].peRed = 255; dstEntries[6].peGreen = 255; dstEntries[6].peBlue = 255;
+        dstEntries[7].peRed = 255; dstEntries[7].peBlue = 255; // magenta fill marker
+        if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT | DDPCAPS_INITIALIZE | DDPCAPS_ALLOW256,
+            dstEntries, &dstPalette, NULL)) || dstPalette == NULL) break;
+
+        src = smokeCreateSurface(dd7, 8, 8, 8);
+        dst = smokeCreateSurface(dd7, 8, 8, 8);
+        if (src == NULL || dst == NULL) break;
+        if (FAILED(src->SetPalette(srcPalette))) break;
+        if (FAILED(dst->SetPalette(dstPalette))) break;
+
+        if (!smokeFillSurface(src, 8, 1)) break; // red
+        if (!smokeWritePixel(src, 1, 0, 8, 2)) break; // green
+        if (!smokeWritePixel(src, 2, 0, 8, 3)) break; // blue
+        if (!smokeWritePixel(src, 3, 0, 8, 4)) break; // white
+        if (!smokeWritePixel(src, 4, 0, 8, 5)) break; // unmatched
+
+        // Plain blit matches by palette RGB. The first matching entry in the
+        // destination palette wins; an unmatched color becomes index 0.
+        if (!smokeFillSurface(dst, 8, 7)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 8, 0, 0, 3, "DiffPal red first match")) break;
+        if (!smokeExpectPixel(dst, 8, 1, 0, 2, "DiffPal green first match")) break;
+        if (!smokeExpectPixel(dst, 8, 2, 0, 1, "DiffPal blue")) break;
+        if (!smokeExpectPixel(dst, 8, 3, 0, 6, "DiffPal white")) break;
+        if (!smokeExpectPixel(dst, 8, 4, 0, 0, "DiffPal unmatched")) break;
+        if (!smokeExpectPixel(dst, 8, 7, 7, 3, "DiffPal tail")) break;
+
+        // Source key is the raw source index; skipped pixels keep the raw
+        // destination index.
+        DDCOLORKEY srcKey = {};
+        srcKey.dwColorSpaceLowValue = 2; // green
+        srcKey.dwColorSpaceHighValue = 2;
+        if (src->SetColorKey(DDCKEY_SRCBLT, &srcKey) != DD_OK) break;
+        if (!smokeFillSurface(dst, 8, 7)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 8, 0, 0, 3, "DiffPal srcKey red")) break;
+        if (!smokeExpectPixel(dst, 8, 1, 0, 7, "DiffPal srcKey skip")) break;
+        if (!smokeExpectPixel(dst, 8, 2, 0, 1, "DiffPal srcKey blue")) break;
+        if (!smokeExpectPixel(dst, 8, 3, 0, 6, "DiffPal srcKey white")) break;
+        if (!smokeExpectPixel(dst, 8, 4, 0, 0, "DiffPal srcKey unmatched")) break;
+        if (!smokeExpectPixel(dst, 8, 7, 7, 3, "DiffPal srcKey tail")) break;
+
+        // Destination key is the raw destination index; matching pixels keep
+        // their raw value.
+        DDCOLORKEY dstKey = {};
+        dstKey.dwColorSpaceLowValue = 1; // blue
+        dstKey.dwColorSpaceHighValue = 1;
+        if (dst->SetColorKey(DDCKEY_DESTBLT, &dstKey) != DD_OK) break;
+        if (!smokeFillSurface(dst, 8, 1)) break; // all keyed
+        if (!smokeWritePixel(dst, 0, 0, 8, 6)) break; // non-key white
+        if (!smokeWritePixel(dst, 5, 5, 8, 4)) break; // non-key duplicate red
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYDEST, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 8, 0, 0, 3, "DiffPal destKey write non-key")) break;
+        if (!smokeExpectPixel(dst, 8, 1, 0, 1, "DiffPal destKey protect green")) break;
+        if (!smokeExpectPixel(dst, 8, 2, 0, 1, "DiffPal destKey protect blue")) break;
+        if (!smokeExpectPixel(dst, 8, 3, 0, 1, "DiffPal destKey protect white")) break;
+        if (!smokeExpectPixel(dst, 8, 4, 0, 1, "DiffPal destKey protect unmatched")) break;
+        if (!smokeExpectPixel(dst, 8, 5, 5, 3, "DiffPal destKey duplicate not key")) break;
+        if (!smokeExpectPixel(dst, 8, 7, 7, 1, "DiffPal destKey protect tail")) break;
+
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dstPalette->Release() != 0) break;
+        dstPalette = NULL;
+        if (srcPalette->Release() != 0) break;
+        srcPalette = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (dst != NULL) dst->Release();
+    if (src != NULL) src->Release();
+    if (dstPalette != NULL) dstPalette->Release();
+    if (srcPalette != NULL) srcPalette->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
 static int testBlitFormatConversion(HMODULE hModule)
 {
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
@@ -4210,7 +4346,7 @@ static int testBlitFormatConversion(HMODULE hModule)
         if (!smokeWritePixel(src16, 0, 0, 16, 0xF800)) break;
         if (!smokeWritePixel(src16, 1, 0, 16, 0x07E0)) break;
         if (!smokeWritePixel(src16, 2, 0, 16, 0x001F)) break;
-        if (!smokeFillSurface(dst32, 32, 0)) break;
+        if (!smokeFillSurface(dst32, 32, 0x80112233)) break;
         if (dst32->Blt(NULL, src16, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
         if (!smokeExpectPixel(dst32, 32, 0, 0, 0x00FF0000, "Rgb16To32 red")) break;
         if (!smokeExpectPixel(dst32, 32, 1, 0, 0x0000FF00, "Rgb16To32 green")) break;
@@ -4218,9 +4354,19 @@ static int testBlitFormatConversion(HMODULE hModule)
 
         if (!smokeFillSurface(src24, 24, 0)) break;
         if (!smokeWritePixel(src24, 0, 0, 24, 0x00112233)) break;
-        if (!smokeFillSurface(dst32, 32, 0)) break;
+        if (!smokeFillSurface(dst32, 32, 0x80112233)) break;
         if (dst32->Blt(NULL, src24, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
         if (!smokeExpectPixel(dst32, 32, 0, 0, 0x00112233, "Rgb24To32")) break;
+
+        if (!smokeFillSurface(dst32, 32, 0x80112233)) break;
+        RECT partialRect16 = {0, 0, 3, 1};
+        if (dst32->Blt(&partialRect16, src16, &partialRect16, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixelExact(dst32, 32, 5, 5, 0x80112233, "Rgb16To32 untouched")) break;
+
+        if (!smokeFillSurface(dst32, 32, 0x80112233)) break;
+        RECT partialRect24 = {0, 0, 1, 1};
+        if (dst32->Blt(&partialRect24, src24, &partialRect24, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixelExact(dst32, 32, 5, 5, 0x80112233, "Rgb24To32 untouched")) break;
 
         if (dst32->Release() != 0) break;
         dst32 = NULL;
@@ -4293,32 +4439,32 @@ static int testBlitColorKey(HMODULE hModule)
         colorKey.dwColorSpaceHighValue = 0x00FF0000;
         if (src->SetColorKey(DDCKEY_SRCBLT, &colorKey) != DD_OK) break;
 
-        if (!smokeFillSurface(dst, 32, 0x0000FF00)) break;
+        if (!smokeFillSurface(dst, 32, 0x8000FF00)) break;
         if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL) != DD_OK) break;
-        if (!smokeExpectPixel(dst, 32, 0, 0, 0x0000FF00, "SrcKeyBlt key")) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x8000FF00, "SrcKeyBlt key")) break;
         if (!smokeExpectPixel(dst, 32, 1, 0, 0x000000FF, "SrcKeyBlt copy")) break;
 
         if (!smokeFillSurface(dst, 32, 0x0000FF00)) break;
         if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
         if (!smokeExpectPixel(dst, 32, 0, 0, 0x00FF0000, "NoKeyBlt key copied")) break;
 
-        if (!smokeFillSurface(dst, 32, 0x0000FF00)) break;
+        if (!smokeFillSurface(dst, 32, 0x8000FF00)) break;
         if (dst->BltFast(0, 0, src, NULL, DDBLTFAST_WAIT | DDBLTFAST_SRCCOLORKEY) != DD_OK) break;
-        if (!smokeExpectPixel(dst, 32, 0, 0, 0x0000FF00, "SrcKeyBltFast key")) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x8000FF00, "SrcKeyBltFast key")) break;
         if (!smokeExpectPixel(dst, 32, 1, 0, 0x000000FF, "SrcKeyBltFast copy")) break;
 
         // Destination color key: destination pixels that match the key keep their color.
         DDCOLORKEY destKey = {};
-        destKey.dwColorSpaceLowValue = 0x00FF0000;
-        destKey.dwColorSpaceHighValue = 0x00FF0000;
+        destKey.dwColorSpaceLowValue = 0x80FF0000;
+        destKey.dwColorSpaceHighValue = 0x80FF0000;
         if (dst->SetColorKey(DDCKEY_DESTBLT, &destKey) != DD_OK) break;
         if (!smokeFillSurface(src, 32, 0x000000FF)) break;
-        if (!smokeFillSurface(dst, 32, 0x0000FF00)) break;
-        if (!smokeWritePixel(dst, 0, 0, 32, 0x00FF0000)) break;
-        if (!smokeWritePixel(dst, 5, 5, 32, 0x00FF0000)) break;
+        if (!smokeFillSurface(dst, 32, 0x8000FF00)) break;
+        if (!smokeWritePixel(dst, 0, 0, 32, 0x80FF0000)) break;
+        if (!smokeWritePixel(dst, 5, 5, 32, 0x80FF0000)) break;
         if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYDEST, NULL) != DD_OK) break;
-        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00FF0000, "DestKey key0")) break;
-        if (!smokeExpectPixel(dst, 32, 5, 5, 0x00FF0000, "DestKey key1")) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x80FF0000, "DestKey key0")) break;
+        if (!smokeExpectPixelExact(dst, 32, 5, 5, 0x80FF0000, "DestKey key1")) break;
         if (!smokeExpectPixel(dst, 32, 1, 0, 0x000000FF, "DestKey copy0")) break;
         if (!smokeExpectPixel(dst, 32, 7, 7, 0x000000FF, "DestKey copy1")) break;
 
@@ -4327,10 +4473,10 @@ static int testBlitColorKey(HMODULE hModule)
         if (!smokeExpectPixel(dst, 32, 0, 0, 0x000000FF, "NoDestKey overwrite")) break;
 
         // BltFast also supports the destination color key.
-        if (!smokeFillSurface(dst, 32, 0x0000FF00)) break;
-        if (!smokeWritePixel(dst, 0, 0, 32, 0x00FF0000)) break;
+        if (!smokeFillSurface(dst, 32, 0x8000FF00)) break;
+        if (!smokeWritePixel(dst, 0, 0, 32, 0x80FF0000)) break;
         if (dst->BltFast(0, 0, src, NULL, DDBLTFAST_WAIT | DDBLTFAST_DESTCOLORKEY) != DD_OK) break;
-        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00FF0000, "DestKeyBltFast key")) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x80FF0000, "DestKeyBltFast key")) break;
         if (!smokeExpectPixel(dst, 32, 1, 0, 0x000000FF, "DestKeyBltFast copy")) break;
 
         // Source and destination color keys can come from DDBLTFX.
@@ -4342,22 +4488,22 @@ static int testBlitColorKey(HMODULE hModule)
         bltFx.ddckSrcColorkey = srcOverride;
         if (!smokeFillSurface(src, 32, 0x0000FF00)) break;
         if (!smokeWritePixel(src, 0, 0, 32, 0x000000FF)) break;
-        if (!smokeFillSurface(dst, 32, 0x00112233)) break;
+        if (!smokeFillSurface(dst, 32, 0x80112233)) break;
         if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRCOVERRIDE | DDBLT_DDFX, &bltFx) != DD_OK) break;
         if (!smokeExpectPixel(dst, 32, 0, 0, 0x000000FF, "SrcKeyOverride copy")) break;
-        if (!smokeExpectPixel(dst, 32, 1, 0, 0x00112233, "SrcKeyOverride key")) break;
+        if (!smokeExpectPixelExact(dst, 32, 1, 0, 0x80112233, "SrcKeyOverride key")) break;
 
         DDCOLORKEY dstOverride = {};
-        dstOverride.dwColorSpaceLowValue = 0x00112233;
-        dstOverride.dwColorSpaceHighValue = 0x00112233;
+        dstOverride.dwColorSpaceLowValue = 0x80112233;
+        dstOverride.dwColorSpaceHighValue = 0x80112233;
         bltFx = {};
         bltFx.dwSize = sizeof(bltFx);
         bltFx.ddckDestColorkey = dstOverride;
         if (!smokeFillSurface(src, 32, 0x000000FF)) break;
         if (!smokeFillSurface(dst, 32, 0x00FF0000)) break;
-        if (!smokeWritePixel(dst, 0, 0, 32, 0x00112233)) break;
+        if (!smokeWritePixel(dst, 0, 0, 32, 0x80112233)) break;
         if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYDESTOVERRIDE | DDBLT_DDFX, &bltFx) != DD_OK) break;
-        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00112233, "DestKeyOverride key")) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x80112233, "DestKeyOverride key")) break;
         if (!smokeExpectPixel(dst, 32, 1, 0, 0x000000FF, "DestKeyOverride copy")) break;
 
         if (dst->Release() != 0) break;
@@ -5075,6 +5221,8 @@ int main(int argc, char** argv)
 
     fprintf(stderr, "BlitPalettizedColors\n"); fflush(stderr);
     if (testBlitPalettizedColors(hModule) != 0) { fprintf(stderr, "FAIL BlitPalettizedColors\n"); return 1; }
+    fprintf(stderr, "BlitDifferentPalettes\n"); fflush(stderr);
+    if (testBlitDifferentPalettes(hModule) != 0) { fprintf(stderr, "FAIL BlitDifferentPalettes\n"); return 1; }
     fprintf(stderr, "Blit32BitAlpha\n"); fflush(stderr);
     if (testBlit32BitAlpha(hModule) != 0) { fprintf(stderr, "FAIL Blit32BitAlpha\n"); return 1; }
     fprintf(stderr, "BlitColorFill\n"); fflush(stderr);

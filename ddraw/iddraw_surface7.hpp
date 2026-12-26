@@ -180,16 +180,14 @@ private:
 #else
 	enum SurfaceBlitFlags
 	{
-		FlagIndexMode	= (1 << 0),
-		FlagColorMode	= (1 << 1),
+		FlagIndexMode		= (1 << 0),
+		FlagRemapPalette	= (1 << 1),
 
-		FlagSrcKey	= (1 << 2),
-		FlagDestKey	= (1 << 3),
+		FlagSrcKey		= (1 << 2),
+		FlagDestKey		= (1 << 3),
 
-		FlagIndexSrcKeyMode		= (FlagIndexMode | FlagSrcKey),
+		FlagIndexSrcKeyMode	= (FlagIndexMode | FlagSrcKey),
 		FlagIndexDestKeyMode	= (FlagIndexMode | FlagDestKey),
-		FlagColorSrcKeyMode		= (FlagColorMode | FlagSrcKey),
-		FlagColorDestKeyMode	= (FlagColorMode | FlagDestKey),
 	};
 
 	CDirectDraw7* m_directDraw;

@@ -502,14 +502,6 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 
 		m_directDraw->releaseRenderDevice();
 
-#elif DDRAW_DIRECT3D
-
-		if (!createD3D9Resources())
-		{
-			DDrawErrorLog("Unable to create D3D9 surface resources!");
-			return DDERR_OUTOFMEMORY;
-		}
-
 #endif // DDRAW_OPENGL
 
 		// create backbuffers
@@ -3072,6 +3064,44 @@ namespace
 		return rgb;
 	}
 
+	inline IDirect3DDevice9* getD3D9Device(CDirectDraw7* directDraw)
+	{
+		if (directDraw == NULL)
+			return NULL;
+		return directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex).lpD3DDevice;
+	}
+
+	template <typename T>
+	inline void releaseD3D9Resource(T*& resource)
+	{
+		if (resource != NULL)
+		{
+			resource->Release();
+			resource = NULL;
+		}
+	}
+
+	inline Bool setD3D9RenderTarget(IDirect3DDevice9* device, IDirect3DSurface9* renderTarget, DWORD width, DWORD height)
+	{
+		const D3DVIEWPORT9 viewport = {0, 0, width, height, 0.0f, 1.0f};
+		return (SUCCEEDED(device->SetRenderTarget(0, renderTarget)) && SUCCEEDED(device->SetViewport(&viewport))) ? True : False;
+	}
+
+	struct D3D9RenderDeviceLock
+	{
+		CDirectDraw7* directDraw;
+		Bool acquired;
+
+		explicit D3D9RenderDeviceLock(CDirectDraw7* dd)
+			: directDraw(dd), acquired((dd != NULL) && dd->acquireRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex)) {}
+
+		~D3D9RenderDeviceLock()
+		{
+			if (acquired)
+				directDraw->releaseRenderDevice();
+		}
+	};
+
 	struct D3D9QuadVertex
 	{
 		FLOAT x, y, z, rhw;
@@ -3138,8 +3168,7 @@ Bool CDirectDrawSurface7::createD3D9Resources()
 		return False;
 	destroyD3D9Resources();
 
-	CDirectDraw7::RenderDevice& renderDevice = m_directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
-	IDirect3DDevice9* const device = renderDevice.lpD3DDevice;
+	IDirect3DDevice9* const device = getD3D9Device(m_directDraw);
 	if (device == NULL)
 		return False;
 
@@ -3167,26 +3196,10 @@ Bool CDirectDrawSurface7::createD3D9Resources()
 void CDirectDrawSurface7::destroyD3D9Resources()
 {
 	Framebuffer* const framebuffer = &m_framebuffer;
-	if (framebuffer->lpStagingSurface != NULL)
-	{
-		framebuffer->lpStagingSurface->Release();
-		framebuffer->lpStagingSurface = NULL;
-	}
-	if (framebuffer->lpUploadTexture != NULL)
-	{
-		framebuffer->lpUploadTexture->Release();
-		framebuffer->lpUploadTexture = NULL;
-	}
-	if (framebuffer->lpRenderTarget != NULL)
-	{
-		framebuffer->lpRenderTarget->Release();
-		framebuffer->lpRenderTarget = NULL;
-	}
-	if (framebuffer->lpTexture != NULL)
-	{
-		framebuffer->lpTexture->Release();
-		framebuffer->lpTexture = NULL;
-	}
+	releaseD3D9Resource(framebuffer->lpStagingSurface);
+	releaseD3D9Resource(framebuffer->lpUploadTexture);
+	releaseD3D9Resource(framebuffer->lpRenderTarget);
+	releaseD3D9Resource(framebuffer->lpTexture);
 }
 
 Bool CDirectDrawSurface7::uploadD3D9TextureTo(IDirect3DTexture9* targetTexture, const LPDDCOLORKEY lpSrcColorKey, Bool bPreserveAlpha, Bool bPreserveIndex)
@@ -3195,8 +3208,7 @@ Bool CDirectDrawSurface7::uploadD3D9TextureTo(IDirect3DTexture9* targetTexture, 
 	if (targetTexture == NULL || framebuffer->lpUploadTexture == NULL || m_ddSurfaceDesc2.lpSurface == NULL || m_directDraw == NULL)
 		return False;
 
-	CDirectDraw7::RenderDevice& renderDevice = m_directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
-	IDirect3DDevice9* const device = renderDevice.lpD3DDevice;
+	IDirect3DDevice9* const device = getD3D9Device(m_directDraw);
 	if (device == NULL)
 		return False;
 
@@ -3250,10 +3262,13 @@ Bool CDirectDrawSurface7::downloadD3D9Texture(Bool bPreserveAlpha, Bool bPreserv
 	if (m_directDraw == NULL || m_ddSurfaceDesc2.lpSurface == NULL || !createD3D9Resources())
 		return False;
 
-	CDirectDraw7::RenderDevice& renderDevice = m_directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
-	IDirect3DDevice9* const device = renderDevice.lpD3DDevice;
+	IDirect3DDevice9* const device = getD3D9Device(m_directDraw);
 	if (device == NULL)
 		return False;
+	const int bpp = int(getBpp());
+	if (bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
+		return False;
+
 	if (FAILED(device->GetRenderTargetData(framebuffer->lpRenderTarget, framebuffer->lpStagingSurface)))
 		return False;
 
@@ -3261,12 +3276,6 @@ Bool CDirectDrawSurface7::downloadD3D9Texture(Bool bPreserveAlpha, Bool bPreserv
 	if (FAILED(framebuffer->lpStagingSurface->LockRect(&lockedRect, NULL, D3DLOCK_READONLY)))
 		return False;
 
-	const int bpp = int(getBpp());
-	if (bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
-	{
-		framebuffer->lpStagingSurface->UnlockRect();
-		return False;
-	}
 	const int bytesPerPixel = bpp / 8;
 	const Bool preserveAlpha = (bPreserveAlpha && bpp == 32) ? True : False;
 	const Bool preserveIndex = (bPreserveIndex && bpp == 8) ? True : False;
@@ -3302,8 +3311,7 @@ Bool CDirectDrawSurface7::drawD3D9Blit(CDirectDrawSurface7* sourceSurface, IDire
 	if (framebuffer->lpRenderTarget == NULL || sourceSurface == NULL || sourceTexture == NULL || m_directDraw == NULL)
 		return False;
 
-	CDirectDraw7::RenderDevice& renderDevice = m_directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
-	IDirect3DDevice9* const device = renderDevice.lpD3DDevice;
+	IDirect3DDevice9* const device = getD3D9Device(m_directDraw);
 	if (device == NULL)
 		return False;
 
@@ -3320,8 +3328,7 @@ Bool CDirectDrawSurface7::drawD3D9Blit(CDirectDrawSurface7* sourceSurface, IDire
 	if (!::IntersectRect(&sourceValid, &sourceValid, &bounds))
 		return True;
 
-	D3DVIEWPORT9 viewport = {0, 0, DWORD(dstW), DWORD(dstH), 0.0f, 1.0f};
-	if (FAILED(device->SetRenderTarget(0, framebuffer->lpRenderTarget)) || FAILED(device->SetViewport(&viewport)))
+	if (!setD3D9RenderTarget(device, framebuffer->lpRenderTarget, DWORD(dstW), DWORD(dstH)))
 		return False;
 
 	setD3D9BlendStates(device, bSrcKey);
@@ -3366,8 +3373,7 @@ Bool CDirectDrawSurface7::drawD3D9ColorFill(const RECT& rDestRect, DWORD color)
 	if (m_directDraw == NULL || framebuffer->lpRenderTarget == NULL)
 		return False;
 
-	CDirectDraw7::RenderDevice& renderDevice = m_directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
-	IDirect3DDevice9* const device = renderDevice.lpD3DDevice;
+	IDirect3DDevice9* const device = getD3D9Device(m_directDraw);
 	if (device == NULL)
 		return False;
 
@@ -3381,8 +3387,7 @@ Bool CDirectDrawSurface7::drawD3D9ColorFill(const RECT& rDestRect, DWORD color)
 	if (!::IntersectRect(&r, &rDestRect, &bounds) || r.left >= r.right || r.top >= r.bottom)
 		return True;
 
-	D3DVIEWPORT9 viewport = {0, 0, DWORD(dstW), DWORD(dstH), 0.0f, 1.0f};
-	if (FAILED(device->SetRenderTarget(0, framebuffer->lpRenderTarget)) || FAILED(device->SetViewport(&viewport)))
+	if (!setD3D9RenderTarget(device, framebuffer->lpRenderTarget, DWORD(dstW), DWORD(dstH)))
 		return False;
 
 	setD3D9BlendStates(device, False);
@@ -3421,8 +3426,7 @@ Bool CDirectDrawSurface7::presentD3D9()
 	if (!uploadD3D9TextureTo(framebuffer->lpTexture, NULL, False, False))
 		return False;
 
-	CDirectDraw7::RenderDevice& renderDevice = m_directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
-	IDirect3DDevice9* const device = renderDevice.lpD3DDevice;
+	IDirect3DDevice9* const device = getD3D9Device(m_directDraw);
 	if (device == NULL)
 		return False;
 
@@ -3436,9 +3440,8 @@ Bool CDirectDrawSurface7::presentD3D9()
 		return False;
 	}
 
-	const D3DVIEWPORT9 viewport = {0, 0, desc.Width, desc.Height, 0.0f, 1.0f};
 	Bool result = False;
-	if (SUCCEEDED(device->SetRenderTarget(0, backBuffer)) && SUCCEEDED(device->SetViewport(&viewport)))
+	if (setD3D9RenderTarget(device, backBuffer, desc.Width, desc.Height))
 	{
 		setD3D9BlendStates(device, False);
 		device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
@@ -3754,6 +3757,9 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		if (this->isPalettized())
 			targetShaderFlags |= FlagIndexMode;
 
+		if (sourceSurface->isPalettized() && this->isPalettized() && (sourceSurface->m_palette != m_palette))
+			sourceShaderFlags |= FlagRemapPalette;
+
 		ShaderBank* shaderBank = NULL;
 		ShaderInfo* shaderInfo = NULL;
 		GLProgram* shaderProgram = NULL;
@@ -4064,6 +4070,10 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		return DDERR_INVALIDPARAMS;
 	const DWORD dstPitch = m_ddSurfaceDesc2.lPitch;
 
+	const D3D9RenderDeviceLock renderDeviceLock(m_directDraw);
+	if (!renderDeviceLock.acquired)
+		return DDERR_GENERIC;
+
 	// Color fill.
 	if ((dwFlags & DDBLT_COLORFILL) == DDBLT_COLORFILL)
 	{
@@ -4158,7 +4168,8 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		memcpy(savedDst, dstBase, savedSize);
 	}
 
-	const Bool preserveAlpha = (src->getBpp() == 32 && getBpp() == 32 && srcKey == NULL && dstKey == NULL) ? True : False;
+	const Bool preserveSrcAlpha = (src->getBpp() == 32 && getBpp() == 32 && srcKey == NULL && dstKey == NULL) ? True : False;
+	const Bool preserveDstAlpha = (getBpp() == 32) ? True : False;
 	const Bool preserveIndex = (src->getBpp() == 8 && getBpp() == 8 && src->m_palette == m_palette) ? True : False;
 	IDirect3DTexture9* sourceTexture = src->m_framebuffer.lpTexture;
 	IDirect3DTexture9* scratchTexture = NULL;
@@ -4174,16 +4185,16 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 	Bool succeeded = False;
 	if (src != this || scratchTexture != NULL)
 	{
-		succeeded = uploadD3D9TextureTo(m_framebuffer.lpTexture, NULL, preserveAlpha, preserveIndex);
+		succeeded = uploadD3D9TextureTo(m_framebuffer.lpTexture, NULL, preserveDstAlpha, preserveIndex);
 		if (succeeded)
 		{
 			succeeded = (scratchTexture != NULL)
-				? uploadD3D9TextureTo(scratchTexture, srcKey, preserveAlpha, preserveIndex)
-				: src->uploadD3D9TextureTo(sourceTexture, srcKey, preserveAlpha, preserveIndex);
+				? uploadD3D9TextureTo(scratchTexture, srcKey, preserveSrcAlpha, preserveIndex)
+				: src->uploadD3D9TextureTo(sourceTexture, srcKey, preserveSrcAlpha, preserveIndex);
 		}
 		succeeded = succeeded
 			&& drawD3D9Blit(src, sourceTexture, sRect, dRect, clipRects, clipCount, srcKey != NULL)
-			&& downloadD3D9Texture(preserveAlpha, preserveIndex);
+			&& downloadD3D9Texture(preserveDstAlpha, preserveIndex);
 	}
 	if (scratchTexture != NULL)
 		scratchTexture->Release();

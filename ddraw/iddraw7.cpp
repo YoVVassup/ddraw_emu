@@ -3086,13 +3086,14 @@ Bool CDirectDraw7::renderFrame()
 
 		releaseRenderDevice();
 #elif DDRAW_DIRECT3D
-		acquireRenderDevice(RenderDevice::PrimaryDeviceIndex);
+		if (acquireRenderDevice(RenderDevice::PrimaryDeviceIndex))
+		{
+			RenderDevice& renderDevice = getRenderDevice(RenderDevice::PrimaryDeviceIndex);
+			if (renderDevice.lpD3DDevice != NULL && primarySurface->presentD3D9())
+				renderDevice.lpD3DDevice->Present(NULL, NULL, NULL, NULL);
 
-		RenderDevice& renderDevice = getRenderDevice(RenderDevice::PrimaryDeviceIndex);
-		if (renderDevice.lpD3DDevice != NULL && primarySurface->presentD3D9())
-			renderDevice.lpD3DDevice->Present(NULL, NULL, NULL, NULL);
-
-		releaseRenderDevice();
+			releaseRenderDevice();
+		}
 #endif // DDRAW_OPENGL
 }
 
