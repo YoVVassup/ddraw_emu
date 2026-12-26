@@ -3658,6 +3658,349 @@ static int smokeExpectPixel(IDirectDrawSurface7* surface, DWORD bpp, DWORD x, DW
     return 1;
 }
 
+static int smokeExpectPixelExact(IDirectDrawSurface7* surface, DWORD bpp, DWORD x, DWORD y,
+    DWORD expected, const char* label)
+{
+    DWORD actual = smokeReadPixel(surface, x, y, bpp);
+    if (actual != expected)
+    {
+        fprintf(stderr, "FAIL %s: pixel (%lu,%lu) expected 0x%08lx got 0x%08lx", label,
+            (unsigned long)x, (unsigned long)y, (unsigned long)expected, (unsigned long)actual);
+        return 0;
+    }
+    return 1;
+}
+
+static int testSurfaceSelfBlit(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeSurfaceSelfBlitWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surface = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        surface = smokeCreateSurface(dd7, 8, 8, 32);
+        if (surface == NULL) break;
+
+        DDSURFACEDESC2 locked = {};
+        locked.dwSize = sizeof(locked);
+        if (surface->Lock(NULL, &locked, DDLOCK_WAIT, NULL) != DD_OK) break;
+        for (DWORD y = 0; y < 8; y++)
+            for (DWORD x = 0; x < 8; x++)
+                smokeWritePixelAt(reinterpret_cast<BYTE*>(locked.lpSurface), locked.lPitch, x, y, 32, 0x00010000 + x * 0x100 + y);
+        if (surface->Unlock(NULL) != DD_OK) break;
+
+        RECT srcRect = { 0, 0, 4, 4 };
+        RECT dstRect = { 4, 4, 8, 8 };
+        if (surface->Blt(&dstRect, surface, &srcRect, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(surface, 32, 4, 4, 0x00010000, "SelfBlit first")) break;
+        if (!smokeExpectPixel(surface, 32, 7, 7, 0x00010303, "SelfBlit last")) break;
+        if (!smokeExpectPixel(surface, 32, 0, 0, 0x00010000, "SelfBlit source first")) break;
+        if (!smokeExpectPixel(surface, 32, 3, 3, 0x00010303, "SelfBlit source last")) break;
+        if (!smokeExpectPixel(surface, 32, 7, 0, 0x00010700, "SelfBlit untouched")) break;
+
+        if (surface->Release() != 0) break;
+        surface = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (surface != NULL) surface->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testBlit32BitAlpha(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeBlit32BitAlphaWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        src = smokeCreateSurface(dd7, 8, 8, 32);
+        dst = smokeCreateSurface(dd7, 8, 8, 32);
+        if (src == NULL || dst == NULL) break;
+
+        if (!smokeFillSurface(src, 32, 0xA1B2C3D4)) break;
+        if (!smokeWritePixel(src, 0, 0, 32, 0x11223344)) break;
+        if (!smokeWritePixel(src, 1, 0, 32, 0x80A1B2C3)) break;
+        if (!smokeFillSurface(dst, 32, 0x55667788)) break;
+
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x11223344, "Alpha32 first")) break;
+        if (!smokeExpectPixelExact(dst, 32, 1, 0, 0x80A1B2C3, "Alpha32 second")) break;
+        if (!smokeExpectPixelExact(dst, 32, 7, 7, 0xA1B2C3D4, "Alpha32 last")) break;
+
+        RECT srcRect = { 0, 0, 2, 2 };
+        RECT dstRect = { 4, 4, 6, 6 };
+        if (dst->Blt(&dstRect, src, &srcRect, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixelExact(dst, 32, 4, 4, 0x11223344, "Alpha32 rect first")) break;
+        if (!smokeExpectPixelExact(dst, 32, 5, 5, 0xA1B2C3D4, "Alpha32 rect last")) break;
+        if (!smokeExpectPixelExact(dst, 32, 6, 6, 0xA1B2C3D4, "Alpha32 rect outside")) break;
+
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (dst != NULL) dst->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testBlitColorFill(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeBlitColorFillWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surface8 = NULL;
+    IDirectDrawSurface7* surface16 = NULL;
+    IDirectDrawSurface7* surface24 = NULL;
+    IDirectDrawSurface7* surface32 = NULL;
+    int exitCode = 1;
+
+    auto colorFill = [](IDirectDrawSurface7* surface, RECT* rect, DWORD color) -> HRESULT
+    {
+        DDBLTFX fx = {};
+        fx.dwSize = sizeof(fx);
+        fx.dwFillColor = color;
+        return surface->Blt(rect, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx);
+    };
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        surface8 = smokeCreateSurface(dd7, 8, 8, 8);
+        surface16 = smokeCreateSurface(dd7, 8, 8, 16);
+        surface24 = smokeCreateSurface(dd7, 8, 8, 24);
+        surface32 = smokeCreateSurface(dd7, 8, 8, 32);
+        if (surface8 == NULL || surface16 == NULL || surface24 == NULL || surface32 == NULL) break;
+
+        if (!smokeFillSurface(surface8, 8, 0)) break;
+        RECT rect8 = { 2, 2, 6, 6 };
+        if (colorFill(surface8, &rect8, 7) != DD_OK) break;
+        if (!smokeExpectPixelExact(surface8, 8, 2, 2, 7, "ColorFill8 rect first")) break;
+        if (!smokeExpectPixelExact(surface8, 8, 5, 5, 7, "ColorFill8 rect last")) break;
+        if (!smokeExpectPixelExact(surface8, 8, 0, 0, 0, "ColorFill8 outside")) break;
+        if (colorFill(surface8, NULL, 0xA5) != DD_OK) break;
+        if (!smokeExpectPixelExact(surface8, 8, 7, 7, 0xA5, "ColorFill8 full")) break;
+
+        if (!smokeFillSurface(surface16, 16, 0xF81F)) break;
+        if (colorFill(surface16, NULL, 0x07E0) != DD_OK) break;
+        if (!smokeExpectPixelExact(surface16, 16, 0, 0, 0x07E0, "ColorFill16 first")) break;
+        if (!smokeExpectPixelExact(surface16, 16, 7, 7, 0x07E0, "ColorFill16 last")) break;
+
+        if (!smokeFillSurface(surface24, 24, 0xA1B2C3)) break;
+        if (colorFill(surface24, NULL, 0x123456) != DD_OK) break;
+        if (!smokeExpectPixelExact(surface24, 24, 0, 0, 0x123456, "ColorFill24 first")) break;
+        if (!smokeExpectPixelExact(surface24, 24, 7, 7, 0x123456, "ColorFill24 last")) break;
+
+        if (!smokeFillSurface(surface32, 32, 0x55667788)) break;
+        RECT rect32 = { 1, 1, 4, 4 };
+        if (colorFill(surface32, &rect32, 0xA1B2C3D4) != DD_OK) break;
+        if (!smokeExpectPixelExact(surface32, 32, 1, 1, 0xA1B2C3D4, "ColorFill32 first")) break;
+        if (!smokeExpectPixelExact(surface32, 32, 3, 3, 0xA1B2C3D4, "ColorFill32 last")) break;
+        if (!smokeExpectPixelExact(surface32, 32, 0, 0, 0x55667788, "ColorFill32 outside")) break;
+        if (colorFill(surface32, NULL, 0x11223344) != DD_OK) break;
+        if (!smokeExpectPixelExact(surface32, 32, 7, 7, 0x11223344, "ColorFill32 full")) break;
+
+        if (surface32->Release() != 0) break;
+        surface32 = NULL;
+        if (surface24->Release() != 0) break;
+        surface24 = NULL;
+        if (surface16->Release() != 0) break;
+        surface16 = NULL;
+        if (surface8->Release() != 0) break;
+        surface8 = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (surface32 != NULL) surface32->Release();
+    if (surface24 != NULL) surface24->Release();
+    if (surface16 != NULL) surface16->Release();
+    if (surface8 != NULL) surface8->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+#ifdef DDRAW_SMOKE_TEST_D3D9
+typedef BOOL (WINAPI *ResetD3D9DeviceProc)();
+
+static int testD3D9DeviceReset(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    ResetD3D9DeviceProc resetDevice = reinterpret_cast<ResetD3D9DeviceProc>(
+        GetProcAddress(hModule, "DDrawEmuTestResetD3D9Device"));
+    if (createEx == NULL || resetDevice == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeDeviceResetWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    IDirectDrawSurface7* src16 = NULL;
+    IDirectDrawSurface7* dst16 = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        src = smokeCreateSurface(dd7, 8, 8, 32);
+        dst = smokeCreateSurface(dd7, 8, 8, 32);
+        src16 = smokeCreateSurface(dd7, 8, 8, 16);
+        dst16 = smokeCreateSurface(dd7, 8, 8, 16);
+        if (src == NULL || dst == NULL || src16 == NULL || dst16 == NULL) break;
+
+        if (!smokeFillSurface(src, 32, 0x11223344)) break;
+        if (!smokeWritePixel(src, 1, 0, 32, 0x80A1B2C3)) break;
+        if (!smokeFillSurface(dst, 32, 0x00445566)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x11223344, "DeviceReset before")) break;
+
+        if (!smokeWritePixel(src, 0, 0, 32, 0x0A0B0C0D)) break;
+        if (!smokeFillSurface(dst, 32, 0x00445566)) break;
+        if (!smokeFillSurface(src16, 16, 0xF81F)) break;
+        if (!smokeWritePixel(src16, 0, 0, 16, 0x07E0)) break;
+        if (!smokeFillSurface(dst16, 16, 0x001F)) break;
+
+        if (!resetDevice())
+        {
+            fprintf(stderr, "FAIL DeviceReset: reset failed\n");
+            break;
+        }
+
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x0A0B0C0D, "DeviceReset32 first")) break;
+        if (!smokeExpectPixelExact(dst, 32, 1, 0, 0x80A1B2C3, "DeviceReset32 second")) break;
+        if (!smokeExpectPixelExact(dst, 32, 7, 7, 0x11223344, "DeviceReset32 tail")) break;
+
+        RECT fillRect = { 2, 2, 4, 4 };
+        DDBLTFX fx = {};
+        fx.dwSize = sizeof(fx);
+        fx.dwFillColor = 0xCAFEBABE;
+        if (dst->Blt(&fillRect, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx) != DD_OK) break;
+        if (!smokeExpectPixelExact(dst, 32, 2, 2, 0xCAFEBABE, "DeviceReset32 fill")) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x0A0B0C0D, "DeviceReset32 fill outside")) break;
+
+        if (dst16->Blt(NULL, src16, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixelExact(dst16, 16, 0, 0, 0x07E0, "DeviceReset16 first")) break;
+        if (!smokeExpectPixelExact(dst16, 16, 7, 7, 0xF81F, "DeviceReset16 tail")) break;
+
+        if (dst16->Release() != 0) break;
+        dst16 = NULL;
+        if (src16->Release() != 0) break;
+        src16 = NULL;
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (dst16 != NULL) dst16->Release();
+    if (src16 != NULL) src16->Release();
+    if (dst != NULL) dst->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+#endif
+
 static int testBlitPalettizedColors(HMODULE hModule)
 {
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
@@ -3694,6 +4037,7 @@ static int testBlitPalettizedColors(HMODULE hModule)
         entries[1].peRed = 255;
         entries[2].peGreen = 255;
         entries[3].peBlue = 255;
+        entries[4].peRed = 255; // duplicate of entry 1
         if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT | DDPCAPS_INITIALIZE | DDPCAPS_ALLOW256,
             entries, &palette, NULL)) || palette == NULL) break;
 
@@ -3749,6 +4093,36 @@ static int testBlitPalettizedColors(HMODULE hModule)
         if (!smokeExpectPixel(dstPal, 8, 0, 0, 1, "PalDestKey copy")) break;
         if (!smokeExpectPixel(dstPal, 8, 1, 0, 3, "PalDestKey key")) break;
         if (!smokeExpectPixel(dstPal, 8, 7, 7, 3, "PalDestKey tail")) break;
+
+        // Same-palette copy keeps raw indices even with duplicate palette entries.
+        if (!smokeFillSurface(src, 8, 4)) break;
+        if (!smokeWritePixel(src, 1, 0, 8, 1)) break;
+        if (!smokeFillSurface(dstPal, 8, 2)) break;
+        if (dstPal->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dstPal, 8, 0, 0, 4, "DupPal copy first")) break;
+        if (!smokeExpectPixel(dstPal, 8, 1, 0, 1, "DupPal copy duplicate")) break;
+        if (!smokeExpectPixel(dstPal, 8, 7, 7, 4, "DupPal copy tail")) break;
+
+        // Source key skips keep the raw destination index.
+        if (!smokeFillSurface(src, 8, 4)) break;
+        if (!smokeWritePixel(src, 1, 0, 8, 2)) break;
+        if (!smokeFillSurface(dstPal, 8, 4)) break;
+        if (dstPal->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dstPal, 8, 0, 0, 4, "DupPal srcKey copy")) break;
+        if (!smokeExpectPixel(dstPal, 8, 1, 0, 4, "DupPal srcKey skip")) break;
+
+        // Destination key protects duplicate palette entries.
+        DDCOLORKEY dupPalKey = {};
+        dupPalKey.dwColorSpaceLowValue = 4;
+        dupPalKey.dwColorSpaceHighValue = 4;
+        if (dstPal->SetColorKey(DDCKEY_DESTBLT, &dupPalKey) != DD_OK) break;
+        if (!smokeFillSurface(src, 8, 1)) break;
+        if (!smokeFillSurface(dstPal, 8, 4)) break;
+        if (!smokeWritePixel(dstPal, 0, 0, 8, 0)) break;
+        if (dstPal->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYDEST, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dstPal, 8, 0, 0, 1, "DupPal destKey copy")) break;
+        if (!smokeExpectPixel(dstPal, 8, 1, 0, 4, "DupPal destKey key")) break;
+        if (!smokeExpectPixel(dstPal, 8, 7, 7, 4, "DupPal destKey tail")) break;
 
         if (dstPal->Release() != 0) break;
         dstPal = NULL;
@@ -3958,6 +4332,33 @@ static int testBlitColorKey(HMODULE hModule)
         if (dst->BltFast(0, 0, src, NULL, DDBLTFAST_WAIT | DDBLTFAST_DESTCOLORKEY) != DD_OK) break;
         if (!smokeExpectPixel(dst, 32, 0, 0, 0x00FF0000, "DestKeyBltFast key")) break;
         if (!smokeExpectPixel(dst, 32, 1, 0, 0x000000FF, "DestKeyBltFast copy")) break;
+
+        // Source and destination color keys can come from DDBLTFX.
+        DDCOLORKEY srcOverride = {};
+        srcOverride.dwColorSpaceLowValue = 0x0000FF00;
+        srcOverride.dwColorSpaceHighValue = 0x0000FF00;
+        DDBLTFX bltFx = {};
+        bltFx.dwSize = sizeof(bltFx);
+        bltFx.ddckSrcColorkey = srcOverride;
+        if (!smokeFillSurface(src, 32, 0x0000FF00)) break;
+        if (!smokeWritePixel(src, 0, 0, 32, 0x000000FF)) break;
+        if (!smokeFillSurface(dst, 32, 0x00112233)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRCOVERRIDE | DDBLT_DDFX, &bltFx) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x000000FF, "SrcKeyOverride copy")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 0, 0x00112233, "SrcKeyOverride key")) break;
+
+        DDCOLORKEY dstOverride = {};
+        dstOverride.dwColorSpaceLowValue = 0x00112233;
+        dstOverride.dwColorSpaceHighValue = 0x00112233;
+        bltFx = {};
+        bltFx.dwSize = sizeof(bltFx);
+        bltFx.ddckDestColorkey = dstOverride;
+        if (!smokeFillSurface(src, 32, 0x000000FF)) break;
+        if (!smokeFillSurface(dst, 32, 0x00FF0000)) break;
+        if (!smokeWritePixel(dst, 0, 0, 32, 0x00112233)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYDESTOVERRIDE | DDBLT_DDFX, &bltFx) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00112233, "DestKeyOverride key")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 0, 0x000000FF, "DestKeyOverride copy")) break;
 
         if (dst->Release() != 0) break;
         dst = NULL;
@@ -4661,6 +5062,8 @@ int main(int argc, char** argv)
     if (testSurfaceLockUnlock(hModule) != 0) { fprintf(stderr, "FAIL SurfaceLockUnlock\n"); return 1; }
     fprintf(stderr, "SurfaceBlit\n"); fflush(stderr);
     if (testSurfaceBlit(hModule) != 0) { fprintf(stderr, "FAIL SurfaceBlit\n"); return 1; }
+    fprintf(stderr, "SurfaceSelfBlit\n"); fflush(stderr);
+    if (testSurfaceSelfBlit(hModule) != 0) { fprintf(stderr, "FAIL SurfaceSelfBlit\n"); return 1; }
     fprintf(stderr, "SurfaceFlip\n"); fflush(stderr);
     if (testSurfaceFlip(hModule) != 0) { fprintf(stderr, "FAIL SurfaceFlip\n"); return 1; }
     fprintf(stderr, "PrimarySurfaceFlip\n"); fflush(stderr);
@@ -4672,6 +5075,14 @@ int main(int argc, char** argv)
 
     fprintf(stderr, "BlitPalettizedColors\n"); fflush(stderr);
     if (testBlitPalettizedColors(hModule) != 0) { fprintf(stderr, "FAIL BlitPalettizedColors\n"); return 1; }
+    fprintf(stderr, "Blit32BitAlpha\n"); fflush(stderr);
+    if (testBlit32BitAlpha(hModule) != 0) { fprintf(stderr, "FAIL Blit32BitAlpha\n"); return 1; }
+    fprintf(stderr, "BlitColorFill\n"); fflush(stderr);
+    if (testBlitColorFill(hModule) != 0) { fprintf(stderr, "FAIL BlitColorFill\n"); return 1; }
+#ifdef DDRAW_SMOKE_TEST_D3D9
+    fprintf(stderr, "D3D9DeviceReset\n"); fflush(stderr);
+    if (testD3D9DeviceReset(hModule) != 0) { fprintf(stderr, "FAIL D3D9DeviceReset\n"); return 1; }
+#endif
     fprintf(stderr, "BlitFormatConversion\n"); fflush(stderr);
     if (testBlitFormatConversion(hModule) != 0) { fprintf(stderr, "FAIL BlitFormatConversion\n"); return 1; }
     fprintf(stderr, "BlitColorKey\n"); fflush(stderr);

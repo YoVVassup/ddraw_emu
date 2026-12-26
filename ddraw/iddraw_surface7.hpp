@@ -155,6 +155,16 @@ public:
 	HRESULT renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFACE7 lpDDSrcSurface, LPRECT lpSrcRect, DWORD dwFlags, LPDDBLTFX lpDDBltFx);
 	HRESULT renderToFramebuffer(Int32u framebufferId);
 
+#if DDRAW_DIRECT3D && !DDRAW_OPENGL
+	Bool createD3D9Resources();
+	void destroyD3D9Resources();
+	Bool uploadD3D9TextureTo(IDirect3DTexture9* targetTexture, const LPDDCOLORKEY lpSrcColorKey, Bool bPreserveAlpha, Bool bPreserveIndex);
+	Bool downloadD3D9Texture(Bool bPreserveAlpha, Bool bPreserveIndex);
+	Bool drawD3D9Blit(CDirectDrawSurface7* sourceSurface, IDirect3DTexture9* sourceTexture, const RECT& rSrcRect, const RECT& rDestRect, const RECT* lpClipRects, DWORD dwClipRectCount, Bool bSrcKey);
+	Bool drawD3D9ColorFill(const RECT& rDestRect, DWORD color);
+	Bool presentD3D9();
+#endif // DDRAW_DIRECT3D
+
 #endif // DDRAW_PROXY
 
 	HRESULT initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDESC2 lpDDSurfaceDesc2);
@@ -221,7 +231,10 @@ private:
 	#endif // DDRAW_GL_USE_PIXEL_BUFFER
 
 	#elif DDRAW_DIRECT3D
-		 
+		IDirect3DTexture9* lpTexture;
+		IDirect3DTexture9* lpUploadTexture;
+		IDirect3DSurface9* lpRenderTarget;
+		IDirect3DSurface9* lpStagingSurface;
 	#endif // DDRAW_OPENGL
 
 		volatile BOOL bRefreshSystemMemory; // see validatePixelsInSystemMemory()

@@ -111,6 +111,12 @@ public:
 	struct RenderDevice;
 	RenderDevice& getRenderDevice(Int32u deviceIndex);
 
+#if DDRAW_DIRECT3D && !DDRAW_OPENGL
+	void destroySurfaceD3D9Resources();
+	Bool recreateSurfaceD3D9Resources();
+	Bool resetD3D9Device(RenderDevice& renderDevice);
+#endif // DDRAW_DIRECT3D
+
 	Bool renderFrame();
 
 #endif // DDRAW_PROXY
@@ -289,10 +295,6 @@ private:
 		D3DPRESENT_PARAMETERS d3dPresentParams;
 		BOOL bTrippleBuffer;
 		BOOL bMultisample;
-		LPDIRECT3DSURFACE9 lpOffscreenSurface;
-		DWORD dwOffscreenWidth;
-		DWORD dwOffscreenHeight;
-		D3DFORMAT d3dOffscreenFormat;
 	#endif // DDRAW_OPENGL
 	} m_renderDeviceList[1 + RenderDevice::SecondaryDeviceCount];
 

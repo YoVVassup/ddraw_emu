@@ -145,11 +145,6 @@ CDirectDraw7::~CDirectDraw7(Void)
 		for (Int32u i = 0; i < GetArrayLength(m_renderDeviceList); i++)
 		{
 			RenderDevice& renderDevice = m_renderDeviceList[i];
-			if (renderDevice.lpOffscreenSurface != NULL)
-			{
-				renderDevice.lpOffscreenSurface->Release();
-				renderDevice.lpOffscreenSurface = NULL;
-			}
 			if (renderDevice.lpD3DDevice != NULL)
 			{
 				renderDevice.lpD3DDevice->Release();
@@ -2830,6 +2825,73 @@ CDirectDraw7::RenderDevice& CDirectDraw7::getRenderDevice(Int32u index)
 	return m_renderDeviceList[index - 1];
 }
 
+#if DDRAW_DIRECT3D && !DDRAW_OPENGL
+void CDirectDraw7::destroySurfaceD3D9Resources()
+{
+	LockMutex(&m_surfaceList.csLockGuard);
+	CDirectDrawSurface7* surface = m_surfaceList.firstEntry;
+	while (surface != NULL)
+	{
+		surface->destroyD3D9Resources();
+		surface = surface->m_listEntry.next;
+	}
+	UnlockMutex(&m_surfaceList.csLockGuard);
+}
+
+Bool CDirectDraw7::recreateSurfaceD3D9Resources()
+{
+	Bool result = True;
+	LockMutex(&m_surfaceList.csLockGuard);
+	CDirectDrawSurface7* surface = m_surfaceList.firstEntry;
+	while (surface != NULL)
+	{
+		if (!surface->createD3D9Resources())
+		{
+			DDrawErrorLog("Unable to recreate D3D9 surface resources!");
+			result = False;
+		}
+		surface = surface->m_listEntry.next;
+	}
+	UnlockMutex(&m_surfaceList.csLockGuard);
+	return result;
+}
+
+Bool CDirectDraw7::resetD3D9Device(RenderDevice& renderDevice)
+{
+	if (renderDevice.lpD3DDevice == NULL)
+		return False;
+
+	destroySurfaceD3D9Resources();
+
+	HRESULT hr = renderDevice.lpD3DDevice->Reset(&renderDevice.d3dPresentParams);
+	if (FAILED(hr))
+		return False;
+
+	if (!recreateSurfaceD3D9Resources())
+		return False;
+
+	updateViewport();
+	return True;
+}
+#endif // DDRAW_DIRECT3D
+
+#if !DDRAW_PROXY
+extern "C" BOOL STDCALL DDrawEmuTestResetD3D9Device()
+{
+#if DDRAW_DIRECT3D && !DDRAW_OPENGL
+	CDirectDraw7* directDraw = CDirectDraw7::getCurrentInstance();
+	if (directDraw == NULL || !directDraw->acquireRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex))
+		return FALSE;
+
+	const Bool result = directDraw->resetD3D9Device(directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex));
+	directDraw->releaseRenderDevice();
+	return result ? TRUE : FALSE;
+#else
+	return FALSE;
+#endif
+}
+#endif // !DDRAW_PROXY
+
 Bool CDirectDraw7::acquireRenderDevice(Int32u deviceIndex)
 {
 	const DWORD dwThreadId = ::GetCurrentThreadId();
@@ -2895,8 +2957,7 @@ Bool CDirectDraw7::acquireRenderDevice(Int32u deviceIndex)
 			}
 			if (coop == D3DERR_DEVICENOTRESET)
 			{
-				HRESULT hr = renderDevice.lpD3DDevice->Reset(&renderDevice.d3dPresentParams);
-				if (FAILED(hr))
+				if (!resetD3D9Device(renderDevice))
 				{
 					UnlockMutex(&renderDevice.csLockGuard);
 					return False;
@@ -3028,101 +3089,8 @@ Bool CDirectDraw7::renderFrame()
 		acquireRenderDevice(RenderDevice::PrimaryDeviceIndex);
 
 		RenderDevice& renderDevice = getRenderDevice(RenderDevice::PrimaryDeviceIndex);
-		if (renderDevice.lpD3DDevice != NULL && primarySurface != NULL)
-		{
-			IDirect3DSurface9* backBuffer = NULL;
-			if (SUCCEEDED(renderDevice.lpD3DDevice->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)))
-			{
-				const DWORD dwWidth = primarySurface->m_ddSurfaceDesc2.dwWidth;
-				const DWORD dwHeight = primarySurface->m_ddSurfaceDesc2.dwHeight;
-				const DWORD dwBpp = primarySurface->m_ddSurfaceDesc2.ddpfPixelFormat.dwRGBBitCount;
-
-				D3DFORMAT srcFormat = D3DFMT_UNKNOWN;
-				if (dwBpp == 8) srcFormat = D3DFMT_A8R8G8B8;
-				else if (dwBpp == 32) srcFormat = D3DFMT_A8R8G8B8;
-				else if (dwBpp == 16) srcFormat = D3DFMT_X1R5G5B5;
-
-				if (srcFormat != D3DFMT_UNKNOWN && primarySurface->m_ddSurfaceDesc2.lpSurface != NULL)
-				{
-					// Cache the offscreen plain surface; recreate only on dimension/format change.
-					if (renderDevice.lpOffscreenSurface != NULL &&
-						(renderDevice.dwOffscreenWidth != dwWidth ||
-						 renderDevice.dwOffscreenHeight != dwHeight ||
-						 renderDevice.d3dOffscreenFormat != srcFormat))
-					{
-						renderDevice.lpOffscreenSurface->Release();
-						renderDevice.lpOffscreenSurface = NULL;
-					}
-
-					if (renderDevice.lpOffscreenSurface == NULL)
-					{
-						if (SUCCEEDED(renderDevice.lpD3DDevice->CreateOffscreenPlainSurface(
-																					dwWidth, dwHeight, srcFormat, D3DPOOL_SYSTEMMEM, &renderDevice.lpOffscreenSurface, NULL)))
-						{
-							renderDevice.dwOffscreenWidth = dwWidth;
-							renderDevice.dwOffscreenHeight = dwHeight;
-							renderDevice.d3dOffscreenFormat = srcFormat;
-						}
-					}
-
-					IDirect3DSurface9* srcSurface = renderDevice.lpOffscreenSurface;
-					if (srcSurface != NULL)
-					{
-						D3DLOCKED_RECT lockedRect;
-						if (SUCCEEDED(srcSurface->LockRect(&lockedRect, NULL, 0)))
-						{
-							const BYTE* pSrc = reinterpret_cast<const BYTE*>(primarySurface->m_ddSurfaceDesc2.lpSurface);
-							BYTE* pDst = reinterpret_cast<BYTE*>(lockedRect.pBits);
-							const LONG srcPitch = primarySurface->m_ddSurfaceDesc2.lPitch;
-
-							if (dwBpp == 8)
-							{
-								// Look up palette colors for 8-bit palettized surfaces.
-								PALETTEENTRY paletteEntries[256];
-								Utils::eraseMemory(paletteEntries, sizeof(paletteEntries));
-								CDirectDrawPalette* palette = primarySurface->m_palette;
-								if (palette != NULL)
-								{
-									LPPALETTEENTRY pEntries = palette->getEntriesPointer();
-									DWORD dwCount = palette->getEntryCount();
-									if (pEntries != NULL && dwCount > 0)
-									{
-										if (dwCount > 256) dwCount = 256;
-										Utils::copyMemory(paletteEntries, pEntries, dwCount * sizeof(PALETTEENTRY));
-									}
-								}
-
-								for (DWORD y = 0; y < dwHeight; y++)
-								{
-									const BYTE* pSrcRow = pSrc + y * srcPitch;
-									DWORD* pDstRow = reinterpret_cast<DWORD*>(pDst + y * lockedRect.Pitch);
-									for (DWORD x = 0; x < dwWidth; x++)
-									{
-										BYTE idx = pSrcRow[x];
-										PALETTEENTRY& pe = paletteEntries[idx];
-										pDstRow[x] = (pe.peRed) | (pe.peGreen << 8) | (pe.peBlue << 16) | 0xFF000000;
-									}
-								}
-							}
-							else
-							{
-								const LONG copyPitch = (srcPitch < lockedRect.Pitch) ? srcPitch : lockedRect.Pitch;
-								for (DWORD y = 0; y < dwHeight; y++)
-								{
-									memcpy(pDst + y * lockedRect.Pitch, pSrc + y * srcPitch, copyPitch);
-								}
-							}
-							srcSurface->UnlockRect();
-						}
-						renderDevice.lpD3DDevice->StretchRect(srcSurface, NULL, backBuffer, NULL, D3DTEXF_NONE);
-					}
-				}
-
-				backBuffer->Release();
-			}
-
+		if (renderDevice.lpD3DDevice != NULL && primarySurface->presentD3D9())
 			renderDevice.lpD3DDevice->Present(NULL, NULL, NULL, NULL);
-		}
 
 		releaseRenderDevice();
 #endif // DDRAW_OPENGL

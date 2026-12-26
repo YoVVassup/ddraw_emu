@@ -168,7 +168,7 @@ enable_testing()
 add_executable(ddraw_smoke_test tests/smoke_test.cpp)
 add_dependencies(ddraw_smoke_test ddraw_emu)
 target_include_directories(ddraw_smoke_test PRIVATE "${CMAKE_SOURCE_DIR}/3rdparty")
-target_compile_definitions(ddraw_smoke_test PRIVATE WIN32 _WINDOWS _CRT_SECURE_NO_WARNINGS WIN32_WINNT=0x0601)
+target_compile_definitions(ddraw_smoke_test PRIVATE WIN32 _WINDOWS _CRT_SECURE_NO_WARNINGS WIN32_WINNT=0x0601 $<$<BOOL:${DDRAW_DIRECT3D}>:DDRAW_SMOKE_TEST_D3D9=1>)
 target_link_libraries(ddraw_smoke_test PRIVATE dxguid)
 
 if(MINGW)

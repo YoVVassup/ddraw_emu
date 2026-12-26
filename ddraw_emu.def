@@ -8,6 +8,7 @@ EXPORTS
         	    DirectDrawCreateEx @11
         DDrawEmuTestSetFailDIBSection @100
         DDrawEmuTestDetachSurfacePixels @101
+        DDrawEmuTestResetD3D9Device @102
 		DirectDrawEnumerateA @12
 		DirectDrawEnumerateExA @13
 		DirectDrawEnumerateExW @14        

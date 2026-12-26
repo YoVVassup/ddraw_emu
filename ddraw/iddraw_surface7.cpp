@@ -150,6 +150,8 @@ CDirectDrawSurface7::~CDirectDrawSurface7(Void)
 
 	#elif DDRAW_DIRECT3D
 
+		destroyD3D9Resources();
+
 	#endif // DDRAW_OPENGL
 
 	if (hasCaps(DDSCAPS_PRIMARYSURFACE) && !m_directDraw->isDestroying())
@@ -499,6 +501,14 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 #endif
 
 		m_directDraw->releaseRenderDevice();
+
+#elif DDRAW_DIRECT3D
+
+		if (!createD3D9Resources())
+		{
+			DDrawErrorLog("Unable to create D3D9 surface resources!");
+			return DDERR_OUTOFMEMORY;
+		}
 
 #endif // DDRAW_OPENGL
 
@@ -3023,14 +3033,17 @@ namespace
 	{
 		if (bpp == 8)
 		{
-			const PALETTEENTRY& pe = palette[value];
+			const PALETTEENTRY& pe = palette[value & 0xFF];
 			return (DWORD(pe.peRed) << 16) | (DWORD(pe.peGreen) << 8) | pe.peBlue;
 		}
 		if (bpp == 16)
 		{
-			const DWORD r = ((value >> 11) & 0x1F) * 255 / 31;
-			const DWORD g = ((value >> 5) & 0x3F) * 255 / 63;
-			const DWORD b = (value & 0x1F) * 255 / 31;
+			const DWORD r5 = (value >> 11) & 0x1F;
+			const DWORD g6 = (value >> 5) & 0x3F;
+			const DWORD b5 = value & 0x1F;
+			const DWORD r = (r5 << 3) | (r5 >> 2);
+			const DWORD g = (g6 << 2) | (g6 >> 4);
+			const DWORD b = (b5 << 3) | (b5 >> 2);
 			return (r << 16) | (g << 8) | b;
 		}
 		return value & 0x00FFFFFF;
@@ -3041,9 +3054,9 @@ namespace
 	{
 		if (bpp == 16)
 		{
-			const DWORD r = ((rgb >> 16) & 0xFF) * 31 / 255;
-			const DWORD g = ((rgb >> 8) & 0xFF) * 63 / 255;
-			const DWORD b = (rgb & 0xFF) * 31 / 255;
+			const DWORD r = ((rgb >> 16) & 0xFF) >> 3;
+			const DWORD g = ((rgb >> 8) & 0xFF) >> 2;
+			const DWORD b = (rgb & 0xFF) >> 3;
 			return (r << 11) | (g << 5) | b;
 		}
 		if (bpp == 8)
@@ -3058,6 +3071,396 @@ namespace
 		}
 		return rgb;
 	}
+
+	struct D3D9QuadVertex
+	{
+		FLOAT x, y, z, rhw;
+		FLOAT u, v;
+	};
+
+	static const DWORD D3D9QuadFvf = D3DFVF_XYZRHW | D3DFVF_TEX1;
+
+	struct D3D9ColorVertex
+	{
+		FLOAT x, y, z, rhw;
+		D3DCOLOR color;
+	};
+
+	static const DWORD D3D9ColorFvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE;
+
+	inline void fillPaletteArray(const CDirectDrawPalette* palette, PALETTEENTRY* entries)
+	{
+		Utils::eraseMemory(entries, 256 * sizeof(PALETTEENTRY));
+		if (palette == NULL)
+			return;
+		const LPPALETTEENTRY source = palette->getEntriesPointer();
+		if (source == NULL)
+			return;
+		DWORD count = palette->getEntryCount();
+		if (count > 256)
+			count = 256;
+		if (count > 0)
+			memcpy(entries, source, count * sizeof(PALETTEENTRY));
+	}
+
+	inline void setD3D9BlendStates(IDirect3DDevice9* device, Bool bSrcKey)
+	{
+		device->SetRenderState(D3DRS_ZENABLE, FALSE);
+		device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+		device->SetRenderState(D3DRS_LIGHTING, FALSE);
+		device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+		device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+		device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+		device->SetRenderState(D3DRS_ALPHATESTENABLE, bSrcKey ? TRUE : FALSE);
+		device->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_NOTEQUAL);
+		device->SetRenderState(D3DRS_ALPHAREF, 0);
+		device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+		device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+		device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+		device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+		device->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+		device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+		device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+		device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+		device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+		device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+		device->SetFVF(D3D9QuadFvf);
+	}
+}
+
+Bool CDirectDrawSurface7::createD3D9Resources()
+{
+	Framebuffer* const framebuffer = &m_framebuffer;
+	if (framebuffer->lpTexture != NULL && framebuffer->lpRenderTarget != NULL &&
+		framebuffer->lpUploadTexture != NULL && framebuffer->lpStagingSurface != NULL)
+		return True;
+	if (m_directDraw == NULL)
+		return False;
+	destroyD3D9Resources();
+
+	CDirectDraw7::RenderDevice& renderDevice = m_directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
+	IDirect3DDevice9* const device = renderDevice.lpD3DDevice;
+	if (device == NULL)
+		return False;
+
+	const UINT width = UINT(m_ddSurfaceDesc2.dwWidth);
+	const UINT height = UINT(m_ddSurfaceDesc2.dwHeight);
+	if (width == 0 || height == 0)
+		return False;
+
+	HRESULT hResult = device->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &framebuffer->lpTexture, NULL);
+	if (SUCCEEDED(hResult) && framebuffer->lpTexture != NULL)
+		hResult = framebuffer->lpTexture->GetSurfaceLevel(0, &framebuffer->lpRenderTarget);
+	if (SUCCEEDED(hResult) && framebuffer->lpRenderTarget != NULL)
+		hResult = device->CreateTexture(width, height, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &framebuffer->lpUploadTexture, NULL);
+	if (SUCCEEDED(hResult) && framebuffer->lpUploadTexture != NULL)
+		hResult = device->CreateOffscreenPlainSurface(width, height, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &framebuffer->lpStagingSurface, NULL);
+	if (FAILED(hResult) || framebuffer->lpTexture == NULL || framebuffer->lpRenderTarget == NULL ||
+		framebuffer->lpUploadTexture == NULL || framebuffer->lpStagingSurface == NULL)
+	{
+		destroyD3D9Resources();
+		return False;
+	}
+	return True;
+}
+
+void CDirectDrawSurface7::destroyD3D9Resources()
+{
+	Framebuffer* const framebuffer = &m_framebuffer;
+	if (framebuffer->lpStagingSurface != NULL)
+	{
+		framebuffer->lpStagingSurface->Release();
+		framebuffer->lpStagingSurface = NULL;
+	}
+	if (framebuffer->lpUploadTexture != NULL)
+	{
+		framebuffer->lpUploadTexture->Release();
+		framebuffer->lpUploadTexture = NULL;
+	}
+	if (framebuffer->lpRenderTarget != NULL)
+	{
+		framebuffer->lpRenderTarget->Release();
+		framebuffer->lpRenderTarget = NULL;
+	}
+	if (framebuffer->lpTexture != NULL)
+	{
+		framebuffer->lpTexture->Release();
+		framebuffer->lpTexture = NULL;
+	}
+}
+
+Bool CDirectDrawSurface7::uploadD3D9TextureTo(IDirect3DTexture9* targetTexture, const LPDDCOLORKEY lpSrcColorKey, Bool bPreserveAlpha, Bool bPreserveIndex)
+{
+	Framebuffer* const framebuffer = &m_framebuffer;
+	if (targetTexture == NULL || framebuffer->lpUploadTexture == NULL || m_ddSurfaceDesc2.lpSurface == NULL || m_directDraw == NULL)
+		return False;
+
+	CDirectDraw7::RenderDevice& renderDevice = m_directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
+	IDirect3DDevice9* const device = renderDevice.lpD3DDevice;
+	if (device == NULL)
+		return False;
+
+	const int bpp = int(getBpp());
+	if (bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
+		return False;
+	const int bytesPerPixel = bpp / 8;
+	const Bool preserveAlpha = (bPreserveAlpha && bpp == 32) ? True : False;
+	const Bool preserveIndex = (bPreserveIndex && bpp == 8) ? True : False;
+	const BYTE* const srcBase = reinterpret_cast<const BYTE*>(m_ddSurfaceDesc2.lpSurface);
+	const LONG srcPitch = m_ddSurfaceDesc2.lPitch;
+	const DWORD width = m_ddSurfaceDesc2.dwWidth;
+	const DWORD height = m_ddSurfaceDesc2.dwHeight;
+
+	PALETTEENTRY palette[256];
+	fillPaletteArray(isPalettized() ? m_palette : NULL, palette);
+
+	D3DLOCKED_RECT lockedRect;
+	if (FAILED(framebuffer->lpUploadTexture->LockRect(0, &lockedRect, NULL, 0)))
+		return False;
+
+	const DWORD keyLow = (lpSrcColorKey != NULL) ? lpSrcColorKey->dwColorSpaceLowValue : 0;
+	const DWORD keyHigh = (lpSrcColorKey != NULL) ? lpSrcColorKey->dwColorSpaceHighValue : 0;
+	for (DWORD y = 0; y < height; y++)
+	{
+		const BYTE* const srcRow = srcBase + y * srcPitch;
+		DWORD* const dstRow = reinterpret_cast<DWORD*>(reinterpret_cast<BYTE*>(lockedRect.pBits) + y * lockedRect.Pitch);
+		for (DWORD x = 0; x < width; x++)
+		{
+			const DWORD value = readPixel(srcRow + x * bytesPerPixel, bpp);
+			const Bool isKey = (lpSrcColorKey != NULL) && (value >= keyLow) && (value <= keyHigh);
+			if (isKey)
+				dstRow[x] = 0u;
+			else if (preserveIndex)
+				dstRow[x] = 0xFF000000u | ((value & 0xFFu) << 16);
+			else
+			{
+				const DWORD alpha = preserveAlpha ? (value & 0xFF000000u) : 0xFF000000u;
+				dstRow[x] = alpha | pixelToRgb(value, bpp, palette);
+			}
+		}
+	}
+	framebuffer->lpUploadTexture->UnlockRect(0);
+
+	return SUCCEEDED(device->UpdateTexture(framebuffer->lpUploadTexture, targetTexture));
+}
+
+Bool CDirectDrawSurface7::downloadD3D9Texture(Bool bPreserveAlpha, Bool bPreserveIndex)
+{
+	Framebuffer* const framebuffer = &m_framebuffer;
+	if (m_directDraw == NULL || m_ddSurfaceDesc2.lpSurface == NULL || !createD3D9Resources())
+		return False;
+
+	CDirectDraw7::RenderDevice& renderDevice = m_directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
+	IDirect3DDevice9* const device = renderDevice.lpD3DDevice;
+	if (device == NULL)
+		return False;
+	if (FAILED(device->GetRenderTargetData(framebuffer->lpRenderTarget, framebuffer->lpStagingSurface)))
+		return False;
+
+	D3DLOCKED_RECT lockedRect;
+	if (FAILED(framebuffer->lpStagingSurface->LockRect(&lockedRect, NULL, D3DLOCK_READONLY)))
+		return False;
+
+	const int bpp = int(getBpp());
+	if (bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
+	{
+		framebuffer->lpStagingSurface->UnlockRect();
+		return False;
+	}
+	const int bytesPerPixel = bpp / 8;
+	const Bool preserveAlpha = (bPreserveAlpha && bpp == 32) ? True : False;
+	const Bool preserveIndex = (bPreserveIndex && bpp == 8) ? True : False;
+	BYTE* const dstBase = reinterpret_cast<BYTE*>(m_ddSurfaceDesc2.lpSurface);
+	const LONG dstPitch = m_ddSurfaceDesc2.lPitch;
+	const DWORD width = m_ddSurfaceDesc2.dwWidth;
+	const DWORD height = m_ddSurfaceDesc2.dwHeight;
+
+	PALETTEENTRY palette[256];
+	fillPaletteArray(isPalettized() ? m_palette : NULL, palette);
+
+	for (DWORD y = 0; y < height; y++)
+	{
+		const BYTE* const srcRow = reinterpret_cast<const BYTE*>(lockedRect.pBits) + y * lockedRect.Pitch;
+		BYTE* const dstRow = dstBase + y * dstPitch;
+		for (DWORD x = 0; x < width; x++)
+		{
+			const DWORD srcValue = *reinterpret_cast<const DWORD*>(srcRow + x * 4);
+			if (preserveIndex)
+				writePixel(dstRow + x * bytesPerPixel, bpp, (srcValue >> 16) & 0xFFu);
+			else if (preserveAlpha)
+				writePixel(dstRow + x * bytesPerPixel, bpp, srcValue);
+			else writePixel(dstRow + x * bytesPerPixel, bpp, rgbToPixel(srcValue & 0x00FFFFFFu, bpp, palette));
+		}
+	}
+	framebuffer->lpStagingSurface->UnlockRect();
+	return True;
+}
+
+Bool CDirectDrawSurface7::drawD3D9Blit(CDirectDrawSurface7* sourceSurface, IDirect3DTexture9* sourceTexture, const RECT& rSrcRect, const RECT& rDestRect, const RECT* lpClipRects, DWORD dwClipRectCount, Bool bSrcKey)
+{
+	Framebuffer* const framebuffer = &m_framebuffer;
+	if (framebuffer->lpRenderTarget == NULL || sourceSurface == NULL || sourceTexture == NULL || m_directDraw == NULL)
+		return False;
+
+	CDirectDraw7::RenderDevice& renderDevice = m_directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
+	IDirect3DDevice9* const device = renderDevice.lpD3DDevice;
+	if (device == NULL)
+		return False;
+
+	const LONG dstW = LONG(m_ddSurfaceDesc2.dwWidth);
+	const LONG dstH = LONG(m_ddSurfaceDesc2.dwHeight);
+	const LONG srcW = LONG(sourceSurface->m_ddSurfaceDesc2.dwWidth);
+	const LONG srcH = LONG(sourceSurface->m_ddSurfaceDesc2.dwHeight);
+	if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0)
+		return False;
+
+	RECT sourceValid = {rDestRect.left - rSrcRect.left, rDestRect.top - rSrcRect.top,
+		rDestRect.left - rSrcRect.left + srcW, rDestRect.top - rSrcRect.top + srcH};
+	const RECT bounds = {0, 0, dstW, dstH};
+	if (!::IntersectRect(&sourceValid, &sourceValid, &bounds))
+		return True;
+
+	D3DVIEWPORT9 viewport = {0, 0, DWORD(dstW), DWORD(dstH), 0.0f, 1.0f};
+	if (FAILED(device->SetRenderTarget(0, framebuffer->lpRenderTarget)) || FAILED(device->SetViewport(&viewport)))
+		return False;
+
+	setD3D9BlendStates(device, bSrcKey);
+	device->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE);
+	device->SetTexture(0, sourceTexture);
+
+	const FLOAT left = FLOAT(rDestRect.left), top = FLOAT(rDestRect.top), right = FLOAT(rDestRect.right), bottom = FLOAT(rDestRect.bottom);
+	const FLOAT u0 = FLOAT(rSrcRect.left) / FLOAT(srcW);
+	const FLOAT v0 = FLOAT(rSrcRect.top) / FLOAT(srcH);
+	const FLOAT u1 = (FLOAT(rSrcRect.left) + (right - left)) / FLOAT(srcW);
+	const FLOAT v1 = (FLOAT(rSrcRect.top) + (bottom - top)) / FLOAT(srcH);
+	const D3D9QuadVertex quad[4] =
+	{
+		{left, top, 0.0f, 1.0f, u0, v0},
+		{right, top, 0.0f, 1.0f, u1, v0},
+		{right, bottom, 0.0f, 1.0f, u1, v1},
+		{left, bottom, 0.0f, 1.0f, u0, v1}
+	};
+
+	if (FAILED(device->BeginScene()))
+	{
+		device->SetTexture(0, NULL);
+		return False;
+	}
+	for (DWORD i = 0; i < dwClipRectCount; i++)
+	{
+		RECT cr;
+		if (!::IntersectRect(&cr, &lpClipRects[i], &rDestRect) || !::IntersectRect(&cr, &cr, &sourceValid))
+			continue;
+		if (FAILED(device->SetScissorRect(&cr)))
+			continue;
+		device->DrawPrimitiveUP(D3DPT_TRIANGLEFAN, 2, quad, sizeof(D3D9QuadVertex));
+	}
+	device->EndScene();
+	device->SetTexture(0, NULL);
+	return True;
+}
+
+Bool CDirectDrawSurface7::drawD3D9ColorFill(const RECT& rDestRect, DWORD color)
+{
+	Framebuffer* const framebuffer = &m_framebuffer;
+	if (m_directDraw == NULL || framebuffer->lpRenderTarget == NULL)
+		return False;
+
+	CDirectDraw7::RenderDevice& renderDevice = m_directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
+	IDirect3DDevice9* const device = renderDevice.lpD3DDevice;
+	if (device == NULL)
+		return False;
+
+	const LONG dstW = LONG(m_ddSurfaceDesc2.dwWidth);
+	const LONG dstH = LONG(m_ddSurfaceDesc2.dwHeight);
+	if (dstW <= 0 || dstH <= 0)
+		return False;
+
+	const RECT bounds = {0, 0, dstW, dstH};
+	RECT r;
+	if (!::IntersectRect(&r, &rDestRect, &bounds) || r.left >= r.right || r.top >= r.bottom)
+		return True;
+
+	D3DVIEWPORT9 viewport = {0, 0, DWORD(dstW), DWORD(dstH), 0.0f, 1.0f};
+	if (FAILED(device->SetRenderTarget(0, framebuffer->lpRenderTarget)) || FAILED(device->SetViewport(&viewport)))
+		return False;
+
+	setD3D9BlendStates(device, False);
+	device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+	device->SetTexture(0, NULL);
+	device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+	device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+	device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+	device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+	device->SetFVF(D3D9ColorFvf);
+
+	const FLOAT left = FLOAT(r.left), top = FLOAT(r.top), right = FLOAT(r.right), bottom = FLOAT(r.bottom);
+	const D3D9ColorVertex quad[4] =
+	{
+		{left, top, 0.0f, 1.0f, color},
+		{right, top, 0.0f, 1.0f, color},
+		{right, bottom, 0.0f, 1.0f, color},
+		{left, bottom, 0.0f, 1.0f, color}
+	};
+
+	Bool result = False;
+	if (SUCCEEDED(device->BeginScene()))
+	{
+		device->DrawPrimitiveUP(D3DPT_TRIANGLEFAN, 2, quad, sizeof(D3D9ColorVertex));
+		device->EndScene();
+		result = True;
+	}
+	return result;
+}
+
+Bool CDirectDrawSurface7::presentD3D9()
+{
+	Framebuffer* const framebuffer = &m_framebuffer;
+	if (m_directDraw == NULL || !createD3D9Resources())
+		return False;
+	if (!uploadD3D9TextureTo(framebuffer->lpTexture, NULL, False, False))
+		return False;
+
+	CDirectDraw7::RenderDevice& renderDevice = m_directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
+	IDirect3DDevice9* const device = renderDevice.lpD3DDevice;
+	if (device == NULL)
+		return False;
+
+	IDirect3DSurface9* backBuffer = NULL;
+	if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)) || backBuffer == NULL)
+		return False;
+	D3DSURFACE_DESC desc;
+	if (FAILED(backBuffer->GetDesc(&desc)) || desc.Width == 0 || desc.Height == 0)
+	{
+		backBuffer->Release();
+		return False;
+	}
+
+	const D3DVIEWPORT9 viewport = {0, 0, desc.Width, desc.Height, 0.0f, 1.0f};
+	Bool result = False;
+	if (SUCCEEDED(device->SetRenderTarget(0, backBuffer)) && SUCCEEDED(device->SetViewport(&viewport)))
+	{
+		setD3D9BlendStates(device, False);
+		device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+		device->SetTexture(0, framebuffer->lpTexture);
+		const FLOAT w = FLOAT(desc.Width), h = FLOAT(desc.Height);
+		const D3D9QuadVertex quad[4] =
+		{
+			{0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f},
+			{w, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f},
+			{w, h, 0.0f, 1.0f, 1.0f, 1.0f},
+			{0.0f, h, 0.0f, 1.0f, 0.0f, 1.0f}
+		};
+		if (SUCCEEDED(device->BeginScene()))
+		{
+			device->DrawPrimitiveUP(D3DPT_TRIANGLEFAN, 2, quad, sizeof(D3D9QuadVertex));
+			device->EndScene();
+			result = True;
+		}
+		device->SetTexture(0, NULL);
+	}
+	backBuffer->Release();
+	return result;
 }
 
 #endif
@@ -3301,7 +3704,13 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 			g = 0.0f;
 			b = 0.0f;
 			a = Int32f(dwColor) / 255;
-		} else unpackColor(dwColor, r, g, b, a);
+		}
+		else
+		{
+			unpackColor(dwColor, r, g, b, a);
+			if (getBpp() == 32)
+				a = Int32f((dwColor >> 24) & 0xFF) / 255.0f;
+		}
 
 		glClearColor(r, g, b, a);
 
@@ -3662,46 +4071,47 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		RECT r = lpDestRect ? *lpDestRect : bounds;
 		if (!::IntersectRect(&r, &r, &bounds))
 			return DD_OK;
-		for (LONG y = r.top; y < r.bottom; y++)
-		{
-			BYTE* p = dstBase + y * dstPitch + r.left * dstBytes;
-			for (LONG x = r.left; x < r.right; x++, p += dstBytes)
-				writePixel(p, dstBpp, fill);
-		}
+		if (!createD3D9Resources())
+			return DDERR_GENERIC;
+
+		DWORD color;
+		if (dstBpp == 8)
+			color = 0xFF000000u | ((fill & 0xFFu) << 16);
+		else if (dstBpp == 32)
+			color = fill;
+		else color = 0xFF000000u | pixelToRgb(fill, dstBpp, NULL);
+		const Bool preserveAlpha = (dstBpp == 32) ? True : False;
+		const Bool preserveIndex = (dstBpp == 8) ? True : False;
+		const Bool succeeded = uploadD3D9TextureTo(m_framebuffer.lpTexture, NULL, preserveAlpha, preserveIndex)
+			&& drawD3D9ColorFill(r, color)
+			&& downloadD3D9Texture(preserveAlpha, preserveIndex);
+		if (!succeeded)
+			return DDERR_GENERIC;
+		AtomicInc(&m_dwUniquenessValue);
 		return DD_OK;
 	}
 
 	CDirectDrawSurface7* const src = interfaceCast(lpDDSrcSurface);
 	if (src == NULL || src->m_ddSurfaceDesc2.lpSurface == NULL)
 		return DDERR_INVALIDPARAMS;
+	if (!createD3D9Resources() || !src->createD3D9Resources())
+		return DDERR_GENERIC;
 
-	const int srcBpp = (int)src->getBpp(), srcBytes = srcBpp / 8;
 	const LONG srcW = (LONG)src->getWidth(), srcH = (LONG)src->getHeight();
-	const BYTE* const srcBase = (const BYTE*)src->m_ddSurfaceDesc2.lpSurface;
-	const DWORD srcPitch = src->m_ddSurfaceDesc2.lPitch;
+	if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0)
+		return DD_OK;
 
-	CDirectDrawPalette* const srcPal = src->isPalettized() ? src->m_palette : NULL;
-	CDirectDrawPalette* const dstPal = isPalettized() ? m_palette : NULL;
+	LPDDCOLORKEY srcKey = NULL;
+	if ((dwFlags & DDBLT_KEYSRC) == DDBLT_KEYSRC)
+		srcKey = src->getColorKey(DDCKEY_SRCBLT);
+	else if (((dwFlags & DDBLT_KEYSRCOVERRIDE) == DDBLT_KEYSRCOVERRIDE) && (lpDDBltFx != NULL))
+		srcKey = &lpDDBltFx->ddckSrcColorkey;
 
-	PALETTEENTRY srcPalette[256] = {};
-	PALETTEENTRY dstPalette[256] = {};
-	if (srcPal != NULL && srcPal->getEntriesPointer() != NULL)
-	{
-		DWORD count = srcPal->getEntryCount();
-		if (count > 256)
-			count = 256;
-		memcpy(srcPalette, srcPal->getEntriesPointer(), count * sizeof(PALETTEENTRY));
-	}
-	if (dstPal != NULL && dstPal->getEntriesPointer() != NULL)
-	{
-		DWORD count = dstPal->getEntryCount();
-		if (count > 256)
-			count = 256;
-		memcpy(dstPalette, dstPal->getEntriesPointer(), count * sizeof(PALETTEENTRY));
-	}
-
-	LPDDCOLORKEY srcKey = ((dwFlags & DDBLT_KEYSRC) == DDBLT_KEYSRC) ? src->getColorKey(DDCKEY_SRCBLT) : NULL;
-	LPDDCOLORKEY dstKey = ((dwFlags & DDBLT_KEYDEST) == DDBLT_KEYDEST) ? getColorKey(DDCKEY_DESTBLT) : NULL;
+	LPDDCOLORKEY dstKey = NULL;
+	if ((dwFlags & DDBLT_KEYDEST) == DDBLT_KEYDEST)
+		dstKey = getColorKey(DDCKEY_DESTBLT);
+	else if (((dwFlags & DDBLT_KEYDESTOVERRIDE) == DDBLT_KEYDESTOVERRIDE) && (lpDDBltFx != NULL))
+		dstKey = &lpDDBltFx->ddckDestColorkey;
 
 	const RECT sRect = lpSrcRect ? *lpSrcRect : RECT{0, 0, srcW, srcH};
 	const RECT dRect = lpDestRect ? *lpDestRect : bounds;
@@ -3734,91 +4144,76 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		}
 	}
 
-	const Bool sameFormat = (srcBpp == dstBpp) && ((srcBpp != 8) || (srcPal == dstPal));
-
-	if (sameFormat && srcKey == NULL && dstKey == NULL)
+	BYTE* savedDst = NULL;
+	if (dstKey != NULL)
 	{
-		// Plain copy: one memcpy per row.
-		for (DWORD ci = 0; ci < clipCount; ci++)
+		const size_t savedSize = size_t(dstPitch) * size_t(dstH);
+		savedDst = (BYTE*)malloc(savedSize);
+		if (savedDst == NULL)
 		{
-			RECT cr;
-			if (!::IntersectRect(&cr, &clipRects[ci], &dRect) || !::IntersectRect(&cr, &cr, &bounds))
-				continue;
-			for (LONG y = cr.top; y < cr.bottom; y++)
-			{
-				const LONG sy = sRect.top + (y - dRect.top);
-				if (sy < 0 || sy >= srcH)
-					continue;
-				LONG sx = sRect.left + (cr.left - dRect.left);
-				LONG dx = cr.left;
-				LONG count = cr.right - cr.left;
-				if (sx < 0)
-				{
-					count += sx;
-					dx -= sx;
-					sx = 0;
-				}
-				if (sx + count > srcW)
-					count = srcW - sx;
-				if (count <= 0)
-					continue;
-				memcpy(dstBase + y * dstPitch + dx * dstBytes,
-					srcBase + sy * srcPitch + sx * srcBytes, count * srcBytes);
-			}
+			if (clipData != NULL)
+				free(clipData);
+			return DDERR_OUTOFMEMORY;
 		}
+		memcpy(savedDst, dstBase, savedSize);
 	}
-	else
+
+	const Bool preserveAlpha = (src->getBpp() == 32 && getBpp() == 32 && srcKey == NULL && dstKey == NULL) ? True : False;
+	const Bool preserveIndex = (src->getBpp() == 8 && getBpp() == 8 && src->m_palette == m_palette) ? True : False;
+	IDirect3DTexture9* sourceTexture = src->m_framebuffer.lpTexture;
+	IDirect3DTexture9* scratchTexture = NULL;
+	if (src == this)
 	{
-		// 8-bit source to 8-bit destination: map indices once.
-		BYTE indexMap[256];
-		if (srcBpp == 8 && dstBpp == 8)
+		CDirectDraw7::RenderDevice& renderDevice = m_directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
+		IDirect3DDevice9* const device = renderDevice.lpD3DDevice;
+		if (device != NULL && SUCCEEDED(device->CreateTexture(UINT(dstW), UINT(dstH), 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &scratchTexture, NULL)) && scratchTexture != NULL)
+			sourceTexture = scratchTexture;
+		else scratchTexture = NULL;
+	}
+
+	Bool succeeded = False;
+	if (src != this || scratchTexture != NULL)
+	{
+		succeeded = uploadD3D9TextureTo(m_framebuffer.lpTexture, NULL, preserveAlpha, preserveIndex);
+		if (succeeded)
 		{
-			for (int i = 0; i < 256; i++)
-			{
-				indexMap[i] = (srcPal == dstPal) ? BYTE(i)
-					: BYTE(rgbToPixel(pixelToRgb(BYTE(i), 8, srcPalette), 8, dstPalette));
-			}
+			succeeded = (scratchTexture != NULL)
+				? uploadD3D9TextureTo(scratchTexture, srcKey, preserveAlpha, preserveIndex)
+				: src->uploadD3D9TextureTo(sourceTexture, srcKey, preserveAlpha, preserveIndex);
 		}
+		succeeded = succeeded
+			&& drawD3D9Blit(src, sourceTexture, sRect, dRect, clipRects, clipCount, srcKey != NULL)
+			&& downloadD3D9Texture(preserveAlpha, preserveIndex);
+	}
+	if (scratchTexture != NULL)
+		scratchTexture->Release();
 
-		for (DWORD ci = 0; ci < clipCount; ci++)
+	if (succeeded && dstKey != NULL && savedDst != NULL)
+	{
+		const DWORD keyLow = dstKey->dwColorSpaceLowValue;
+		const DWORD keyHigh = dstKey->dwColorSpaceHighValue;
+		for (LONG y = 0; y < dstH; y++)
 		{
-			RECT cr;
-			if (!::IntersectRect(&cr, &clipRects[ci], &dRect) || !::IntersectRect(&cr, &cr, &bounds))
-				continue;
-			for (LONG y = cr.top; y < cr.bottom; y++)
+			const BYTE* const savedRow = savedDst + y * dstPitch;
+			BYTE* const dstRow = dstBase + y * dstPitch;
+			for (LONG x = 0; x < dstW; x++)
 			{
-				const LONG sy = sRect.top + (y - dRect.top);
-				if (sy < 0 || sy >= srcH)
-					continue;
-				for (LONG x = cr.left; x < cr.right; x++)
-				{
-					const LONG sx = sRect.left + (x - dRect.left);
-					if (sx < 0 || sx >= srcW)
-						continue;
-
-					const DWORD srcVal = readPixel(srcBase + sy * srcPitch + sx * srcBytes, srcBpp);
-					if (srcKey != NULL && srcVal >= srcKey->dwColorSpaceLowValue && srcVal <= srcKey->dwColorSpaceHighValue)
-						continue;
-
-					BYTE* const dp = dstBase + y * dstPitch + x * dstBytes;
-					if (dstKey != NULL)
-					{
-						const DWORD dstVal = readPixel(dp, dstBpp);
-						if (dstVal >= dstKey->dwColorSpaceLowValue && dstVal <= dstKey->dwColorSpaceHighValue)
-							continue;
-					}
-
-					const DWORD out = (srcBpp == 8 && dstBpp == 8) ? indexMap[srcVal]
-						: rgbToPixel(pixelToRgb(srcVal, srcBpp, srcPalette), dstBpp, dstPalette);
-					writePixel(dp, dstBpp, out);
-				}
+				const DWORD value = readPixel(savedRow + x * dstBytes, dstBpp);
+				if (value >= keyLow && value <= keyHigh)
+					writePixel(dstRow + x * dstBytes, dstBpp, value);
 			}
 		}
 	}
 
+	if (savedDst != NULL)
+		free(savedDst);
 	if (clipData != NULL)
 		free(clipData);
 
+	if (!succeeded)
+		return DDERR_GENERIC;
+
+	AtomicInc(&m_dwUniquenessValue);
 	return DD_OK;
 
 #endif // DDRAW_OPENGL
