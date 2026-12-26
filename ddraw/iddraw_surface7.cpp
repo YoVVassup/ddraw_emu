@@ -2762,7 +2762,33 @@ BOOL CDirectDrawSurface7::updateSurfaceRegion(const LPRECT lpRect, const LPVOID 
 
 #elif DDRAW_DIRECT3D
 
-	return TRUE;
+	if (m_directDraw == NULL || m_ddSurfaceDesc2.lpSurface == NULL)
+		return TRUE;
+
+	// If a caller supplied its own pixel buffer, fold it back into the DIB first.
+	if (lpSurface != NULL && lpSurface != m_ddSurfaceDesc2.lpSurface)
+	{
+		const size_t sizeInBytes = (size_t)m_ddSurfaceDesc2.dwHeight * (size_t)m_ddSurfaceDesc2.lPitch;
+		Utils::copyMemory(m_ddSurfaceDesc2.lpSurface, lpSurface, sizeInBytes);
+	}
+
+	if (!createD3D9Resources())
+		return FALSE;
+
+	const int bpp = (int)getBpp();
+	const Bool preserveAlpha = (bpp == 32) ? True : False;
+	const Bool preserveIndex = (bpp == 8) ? True : False;
+
+	if (!m_directDraw->acquireRenderDevice())
+		return FALSE;
+
+	const Bool succeeded = uploadD3D9TextureTo(m_framebuffer.lpTexture, NULL, preserveAlpha, preserveIndex);
+
+	m_directDraw->releaseRenderDevice();
+	if (succeeded)
+		AtomicInc(&m_dwUniquenessValue);
+
+	return succeeded ? TRUE : FALSE;
 #endif // DDRAW_OPENGL
 }
 
