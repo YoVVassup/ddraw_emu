@@ -327,12 +327,37 @@ int main(int argc, char** argv)
         return 2;
     }
     const char* dllPath = argv[1];
-    const char* refPath = argv[2];
-    const char* captureOut = (argc >= 4) ? argv[3] : NULL;
+    bool captureOnly = false;
+    const char* capturePath = NULL;
+    const char* refPath = NULL;
+    const char* captureOut = NULL;
+    if (argc >= 3 && strcmp(argv[2], "--capture") == 0)
+    {
+        if (argc < 4)
+        {
+            fprintf(stderr, "Usage: %s <ddrawDllPath> --capture <outBmp>\n", argv[0]);
+            return 2;
+        }
+        captureOnly = true;
+        capturePath = argv[3];
+    }
+    else
+    {
+        if (argc < 3)
+        {
+            fprintf(stderr, "Usage: %s <ddrawDllPath> <referenceBmp> [captureOutBmp]\n", argv[0]);
+            return 2;
+        }
+        refPath = argv[2];
+        captureOut = (argc >= 4) ? argv[3] : NULL;
+    }
 
     // Load reference first so we can use it for readiness and comparison.
     BmpImage reference;
-    if (!loadBmp(refPath, reference)) { logMsg("failed to load reference bmp"); return 2; }
+    if (!captureOnly)
+    {
+        if (!loadBmp(refPath, reference)) { logMsg("failed to load reference bmp"); return 2; }
+    }
 
     char dllTarget[MAX_PATH];
     snprintf(dllTarget, sizeof(dllTarget), "%s\\ddraw.dll", gameDir);
@@ -396,6 +421,31 @@ int main(int argc, char** argv)
 
     // Hide the cursor while capturing.
     while (ShowCursor(FALSE) >= 0) {}
+
+    if (captureOnly)
+    {
+        // Give the game time to reach its menu, then capture one frame.
+        Sleep(5000);
+        BmpImage captured;
+        if (captureWindow(hwnd, captured))
+        {
+            if (capturePath && !saveBmp(capturePath, captured))
+        {
+            logMsg("FAIL: save captured reference");
+            while (ShowCursor(TRUE) < 0) {}
+            restoreGame(gameDir, dllTarget, knownOriginal, dxemuIni, pi);
+            return 2;
+        }
+        logMsg("PASS: reference captured");
+        }
+        else
+        {
+            logMsg("FAIL: capture failed");
+        }
+        while (ShowCursor(TRUE) < 0) {}
+        restoreGame(gameDir, dllTarget, knownOriginal, dxemuIni, pi);
+        return 0;
+    }
 
     // Wait until the captured frame matches the reference (ready + stable).
     BmpImage captured;

@@ -115,6 +115,7 @@ public:
 	void destroySurfaceD3D9Resources();
 	Bool recreateSurfaceD3D9Resources();
 	Bool resetD3D9Device(RenderDevice& renderDevice);
+	void updateD3D9PresentParams(RenderDevice& renderDevice);
 #endif // DDRAW_DIRECT3D
 
 	Bool renderFrame();
@@ -307,7 +308,7 @@ private:
 
 	CDirectDrawSurface7* m_primarySurface;
 	Bool m_destroying;
-	
+
 	BOOL m_bHasDisplayMode;
 	BOOL m_bHasCooperativeLevel;
 

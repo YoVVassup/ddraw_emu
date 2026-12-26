@@ -2786,7 +2786,10 @@ BOOL CDirectDrawSurface7::updateSurfaceRegion(const LPRECT lpRect, const LPVOID 
 
 	m_directDraw->releaseRenderDevice();
 	if (succeeded)
+	{
+		m_framebuffer.bRefreshVideoMemory = False;
 		AtomicInc(&m_dwUniquenessValue);
+	}
 
 	return succeeded ? TRUE : FALSE;
 #endif // DDRAW_OPENGL
@@ -2909,6 +2912,10 @@ LPVOID CDirectDrawSurface7::lockSurfaceRegion(const LPRECT lpRect, DWORD dwFlags
 
 	m_lockInfo.dwSize = DirectDraw::getSurfaceRegionSize(lpRect, &m_ddSurfaceDesc2);
 	m_lockInfo.lpSurface = DirectDraw::getSurfaceRegionPointer(lpRect, &m_ddSurfaceDesc2);
+
+	if ((dwFlags & DDLOCK_READONLY) != DDLOCK_READONLY)
+		m_framebuffer.bRefreshVideoMemory = True;
+
 	return m_lockInfo.lpSurface;
 
 #endif // DDRAW_OPENGL
@@ -4123,6 +4130,7 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 			&& downloadD3D9Texture(preserveAlpha, preserveIndex);
 		if (!succeeded)
 			return DDERR_GENERIC;
+		m_framebuffer.bRefreshVideoMemory = False;
 		AtomicInc(&m_dwUniquenessValue);
 		return DD_OK;
 	}
@@ -4220,6 +4228,8 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		succeeded = succeeded
 			&& drawD3D9Blit(src, sourceTexture, sRect, dRect, clipRects, clipCount, srcKey != NULL)
 			&& downloadD3D9Texture(preserveDstAlpha, preserveIndex);
+		if (succeeded)
+			m_framebuffer.bRefreshVideoMemory = False;
 	}
 	if (scratchTexture != NULL)
 		scratchTexture->Release();

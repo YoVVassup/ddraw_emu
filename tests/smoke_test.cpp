@@ -3999,6 +3999,63 @@ static int testD3D9DeviceReset(HMODULE hModule)
     UnregisterClassA(windowClassName, hInstance);
     return exitCode;
 }
+
+static int testD3D9FullscreenPresentParams(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    typedef BOOL (WINAPI *GetPresentParamsProc)(DWORD*, DWORD*, DWORD*, DWORD*);
+    GetPresentParamsProc getPresentParams = reinterpret_cast<GetPresentParamsProc>(
+        GetProcAddress(hModule, "DDrawEmuTestGetD3D9PresentParams"));
+    if (createEx == NULL || getPresentParams == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeD3D9FullscreenWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surface = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        // Fullscreen cooperative level: present params must report Windowed=FALSE.
+        if (FAILED(dd7->SetCooperativeLevel(hWnd, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN))) break;
+
+        // Create a surface to trigger window/device initialization.
+        surface = smokeCreateSurface(dd7, 8, 8, 32);
+        if (surface == NULL) break;
+
+        DWORD windowed = 1, width = 0, height = 0, refresh = 0;
+        if (!getPresentParams(&windowed, &width, &height, &refresh)) break;
+        if (windowed != 0) break; // expected fullscreen (Windowed=FALSE)
+        if (width == 0 || height == 0) break;
+
+        // Mode change should reset the device and keep fullscreen params.
+        if (FAILED(dd7->SetDisplayMode(GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), 32, 0, 0))) break;
+        if (!getPresentParams(&windowed, &width, &height, &refresh)) break;
+        if (windowed != 0) break;
+        if (width == 0 || height == 0) break;
+
+        exitCode = 0;
+    } while (false);
+
+    if (surface != NULL) surface->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
 #endif
 
 static int testBlitPalettizedColors(HMODULE hModule)
@@ -5230,6 +5287,8 @@ int main(int argc, char** argv)
 #ifdef DDRAW_SMOKE_TEST_D3D9
     fprintf(stderr, "D3D9DeviceReset\n"); fflush(stderr);
     if (testD3D9DeviceReset(hModule) != 0) { fprintf(stderr, "FAIL D3D9DeviceReset\n"); return 1; }
+    fprintf(stderr, "D3D9FullscreenPresentParams\n"); fflush(stderr);
+    if (testD3D9FullscreenPresentParams(hModule) != 0) { fprintf(stderr, "FAIL D3D9FullscreenPresentParams\n"); return 1; }
 #endif
     fprintf(stderr, "BlitFormatConversion\n"); fflush(stderr);
     if (testBlitFormatConversion(hModule) != 0) { fprintf(stderr, "FAIL BlitFormatConversion\n"); return 1; }

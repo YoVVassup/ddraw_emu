@@ -69,14 +69,29 @@ jobs:
           install: mingw-w64-i686-gcc mingw-w64-i686-cmake mingw-w64-i686-ninja
           suppress-deprecation-warnings: msystem-mingw32
 
-      - name: Configure (Direct3D 9, compile-only)
+      - name: Configure (Direct3D 9)
         run: |
           export PATH=/mingw32/bin:$PATH
           cmake -S . -B Build/mingw-d3d9 -G Ninja \
             -D DDRAW_DIRECT3D=ON \
             -D CMAKE_BUILD_TYPE=Release
 
-      - name: Build (Direct3D 9, compile-only)
+      - name: Build (Direct3D 9)
         run: |
           export PATH=/mingw32/bin:$PATH
           ninja -C Build/mingw-d3d9
+
+      - name: Run D3D9 smoke tests (WARP/REF)
+        env:
+          DDRAW_D3D9_REF: "1"
+        run: |
+          export PATH=/mingw32/bin:$PATH
+          Build/mingw-d3d9/ddraw_smoke_test.exe \
+            "$(pwd)/bin/mingw/Release/ddraw.dll"
+
+      - name: Run D3D9 visual regression (skips if no game)
+        env:
+          RA2_GAME_DIR: ${{ secrets.RA2_GAME_DIR }}
+        run: |
+          export PATH=/mingw32/bin:$PATH
+          bash tests/run_visual_regression_d3d9.sh

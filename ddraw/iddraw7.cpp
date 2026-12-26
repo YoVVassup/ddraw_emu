@@ -1724,33 +1724,48 @@ Bool CDirectDraw7::initializeRenderingDevice()
 	}
 
 	ZeroMemory(&renderDevice.d3dPresentParams, sizeof(renderDevice.d3dPresentParams));
-	renderDevice.d3dPresentParams.Windowed = TRUE;
 	renderDevice.d3dPresentParams.SwapEffect = D3DSWAPEFFECT_DISCARD;
-	renderDevice.d3dPresentParams.BackBufferFormat = renderDevice.d3dDisplayMode.Format;
-	renderDevice.d3dPresentParams.BackBufferWidth = m_window.backbuffer.dwWidth;
-	renderDevice.d3dPresentParams.BackBufferHeight = m_window.backbuffer.dwHeight;
-	renderDevice.d3dPresentParams.hDeviceWindow = m_window.hRenderWnd;
 	renderDevice.d3dPresentParams.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
 	renderDevice.d3dPresentParams.EnableAutoDepthStencil = FALSE;
+	renderDevice.d3dPresentParams.hDeviceWindow = m_window.hRenderWnd;
+	updateD3D9PresentParams(renderDevice);
 
 	renderDevice.bTrippleBuffer = FALSE;
 	renderDevice.bMultisample = FALSE;
 
+	const char* forceRef = getenv("DDRAW_D3D9_REF");
+	const bool useRefDevice = (forceRef != NULL && forceRef[0] != '\0');
+
 	DWORD behaviorFlags = D3DCREATE_MIXED_VERTEXPROCESSING;
+	D3DDEVTYPE deviceType = useRefDevice ? D3DDEVTYPE_REF : D3DDEVTYPE_HAL;
+	DWORD createFlags = useRefDevice ? D3DCREATE_SOFTWARE_VERTEXPROCESSING : behaviorFlags;
+
 	HRESULT hResult = d3d->CreateDevice(
 		D3DADAPTER_DEFAULT,
-		D3DDEVTYPE_HAL,
+		deviceType,
 		m_window.hRenderWnd,
-		behaviorFlags,
+		createFlags,
 		&renderDevice.d3dPresentParams,
 		&renderDevice.lpD3DDevice);
 
-	if (FAILED(hResult))
+	if (FAILED(hResult) && !useRefDevice)
 	{
 		DDrawDebugLog("Hardware device creation failed, trying software vertex processing...");
 		hResult = d3d->CreateDevice(
 			D3DADAPTER_DEFAULT,
 			D3DDEVTYPE_HAL,
+			m_window.hRenderWnd,
+			D3DCREATE_SOFTWARE_VERTEXPROCESSING,
+			&renderDevice.d3dPresentParams,
+			&renderDevice.lpD3DDevice);
+	}
+
+	if (FAILED(hResult) && !useRefDevice)
+	{
+		DDrawDebugLog("HAL device creation failed, trying the reference rasterizer (WARP/REF)...");
+		hResult = d3d->CreateDevice(
+			D3DADAPTER_DEFAULT,
+			D3DDEVTYPE_REF,
 			m_window.hRenderWnd,
 			D3DCREATE_SOFTWARE_VERTEXPROCESSING,
 			&renderDevice.d3dPresentParams,
@@ -2120,6 +2135,19 @@ Bool CDirectDraw7::changeDisplayMode(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP,
 	}
 	
 	onDisplayModeChange(dwWidth, dwHeight, dwBPP, dwRefreshRate);
+
+#if DDRAW_DIRECT3D && !DDRAW_OPENGL
+	if (m_renderDeviceList[0].bInitialized && m_renderDeviceList[0].lpD3DDevice != NULL)
+	{
+		RenderDevice& renderDevice = m_renderDeviceList[0];
+		if (acquireRenderDevice(0))
+		{
+			resetD3D9Device(renderDevice);
+			releaseRenderDevice();
+		}
+	}
+#endif // DDRAW_DIRECT3D
+
 	return True;
 }
 
@@ -2863,15 +2891,37 @@ Bool CDirectDraw7::resetD3D9Device(RenderDevice& renderDevice)
 
 	destroySurfaceD3D9Resources();
 
+	updateD3D9PresentParams(renderDevice);
+
 	HRESULT hr = renderDevice.lpD3DDevice->Reset(&renderDevice.d3dPresentParams);
 	if (FAILED(hr))
+	{
 		return False;
+	}
 
 	if (!recreateSurfaceD3D9Resources())
 		return False;
 
 	updateViewport();
 	return True;
+}
+
+void CDirectDraw7::updateD3D9PresentParams(RenderDevice& renderDevice)
+{
+	const Bool windowed = isWindowedMode();
+	renderDevice.d3dPresentParams.Windowed = windowed ? TRUE : FALSE;
+
+	const DWORD width = windowed
+		? ((m_window.backbuffer.dwWidth != 0) ? m_window.backbuffer.dwWidth : m_display.dwCurrentWidth)
+		: ((m_display.dwCurrentWidth != 0) ? m_display.dwCurrentWidth : m_display.dwInitialWidth);
+	const DWORD height = windowed
+		? ((m_window.backbuffer.dwHeight != 0) ? m_window.backbuffer.dwHeight : m_display.dwCurrentHeight)
+		: ((m_display.dwCurrentHeight != 0) ? m_display.dwCurrentHeight : m_display.dwInitialHeight);
+
+	renderDevice.d3dPresentParams.BackBufferWidth = width;
+	renderDevice.d3dPresentParams.BackBufferHeight = height;
+	renderDevice.d3dPresentParams.BackBufferFormat = renderDevice.d3dDisplayMode.Format;
+	renderDevice.d3dPresentParams.FullScreen_RefreshRateInHz = windowed ? 0 : m_display.dwCurrentRefreshRate;
 }
 #endif // DDRAW_DIRECT3D
 
@@ -2886,6 +2936,30 @@ extern "C" BOOL STDCALL DDrawEmuTestResetD3D9Device()
 	const Bool result = directDraw->resetD3D9Device(directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex));
 	directDraw->releaseRenderDevice();
 	return result ? TRUE : FALSE;
+#else
+	return FALSE;
+#endif
+}
+
+extern "C" BOOL STDCALL DDrawEmuTestGetD3D9PresentParams(DWORD* windowed, DWORD* width, DWORD* height, DWORD* refreshRate)
+{
+#if DDRAW_DIRECT3D && !DDRAW_OPENGL
+	CDirectDraw7* directDraw = CDirectDraw7::getCurrentInstance();
+	if (directDraw == NULL || !directDraw->acquireRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex))
+		return FALSE;
+
+	CDirectDraw7::RenderDevice& renderDevice = directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
+	if (windowed != NULL)
+		*windowed = renderDevice.d3dPresentParams.Windowed;
+	if (width != NULL)
+		*width = renderDevice.d3dPresentParams.BackBufferWidth;
+	if (height != NULL)
+		*height = renderDevice.d3dPresentParams.BackBufferHeight;
+	if (refreshRate != NULL)
+		*refreshRate = renderDevice.d3dPresentParams.FullScreen_RefreshRateInHz;
+
+	directDraw->releaseRenderDevice();
+	return TRUE;
 #else
 	return FALSE;
 #endif
