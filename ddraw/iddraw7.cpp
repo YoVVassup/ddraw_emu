@@ -3076,15 +3076,16 @@ Bool CDirectDraw7::renderFrame()
 	{
 #if DDRAW_OPENGL
 		// Hold the render device for the whole frame: one bind and one unbind per frame.
-		acquireRenderDevice(RenderDevice::PrimaryDeviceIndex);
+		if (acquireRenderDevice(RenderDevice::PrimaryDeviceIndex))
+		{
+			primarySurface->renderToFramebuffer(0);
 
-		primarySurface->renderToFramebuffer(0);
+			RenderDevice& renderDevice = getRenderDevice(RenderDevice::PrimaryDeviceIndex);
+			GLRenderContext* renderContext = renderDevice.renderContext;
+			renderContext->swapBuffers();
 
-		RenderDevice& renderDevice = getRenderDevice(RenderDevice::PrimaryDeviceIndex);
-		GLRenderContext* renderContext = renderDevice.renderContext;
-		renderContext->swapBuffers();
-
-		releaseRenderDevice();
+			releaseRenderDevice();
+		}
 #elif DDRAW_DIRECT3D
 		if (acquireRenderDevice(RenderDevice::PrimaryDeviceIndex))
 		{

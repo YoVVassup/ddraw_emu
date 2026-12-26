@@ -4175,8 +4175,7 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 	IDirect3DTexture9* scratchTexture = NULL;
 	if (src == this)
 	{
-		CDirectDraw7::RenderDevice& renderDevice = m_directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
-		IDirect3DDevice9* const device = renderDevice.lpD3DDevice;
+		IDirect3DDevice9* const device = getD3D9Device(m_directDraw);
 		if (device != NULL && SUCCEEDED(device->CreateTexture(UINT(dstW), UINT(dstH), 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &scratchTexture, NULL)) && scratchTexture != NULL)
 			sourceTexture = scratchTexture;
 		else scratchTexture = NULL;

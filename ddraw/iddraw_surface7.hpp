@@ -185,9 +185,6 @@ private:
 
 		FlagSrcKey		= (1 << 2),
 		FlagDestKey		= (1 << 3),
-
-		FlagIndexSrcKeyMode	= (FlagIndexMode | FlagSrcKey),
-		FlagIndexDestKeyMode	= (FlagIndexMode | FlagDestKey),
 	};
 
 	CDirectDraw7* m_directDraw;
