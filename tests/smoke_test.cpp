@@ -4143,6 +4143,97 @@ static int testBlitClipper(HMODULE hModule)
     return exitCode;
 }
 
+typedef void (WINAPI *SetFailDIBSectionProc)(BOOL);
+typedef void (WINAPI *DetachSurfacePixelsProc)(LPDIRECTDRAWSURFACE7);
+
+static int testDIBSectionFailure(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    SetFailDIBSectionProc setFail = reinterpret_cast<SetFailDIBSectionProc>(
+        GetProcAddress(hModule, "DDrawEmuTestSetFailDIBSection"));
+    DetachSurfacePixelsProc detachPixels = reinterpret_cast<DetachSurfacePixelsProc>(
+        GetProcAddress(hModule, "DDrawEmuTestDetachSurfacePixels"));
+    if (createEx == NULL || setFail == NULL || detachPixels == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeDIBSectionFailureWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surface = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+
+        setFail(TRUE);
+        hResult = dd7->CreateSurface(&desc, &surface, NULL);
+        setFail(FALSE);
+        if (hResult != DDERR_OUTOFMEMORY) break;
+        if (surface != NULL) break;
+
+        if (FAILED(dd7->CreateSurface(&desc, &surface, NULL)) || surface == NULL) break;
+
+        DDSURFACEDESC2 locked = {};
+        locked.dwSize = sizeof(locked);
+        if (surface->Lock(NULL, &locked, DDLOCK_WAIT, NULL) != DD_OK) break;
+        if (locked.lpSurface == NULL) break;
+        if (surface->Unlock(NULL) != DD_OK) break;
+
+        HDC hdc = NULL;
+        if (surface->GetDC(&hdc) != DD_OK) break;
+        if (hdc == NULL) break;
+        if (surface->ReleaseDC(hdc) != DD_OK) break;
+
+        detachPixels(surface);
+
+        locked = {};
+        locked.dwSize = sizeof(locked);
+        if (surface->Lock(NULL, &locked, DDLOCK_WAIT, NULL) != DDERR_OUTOFMEMORY) break;
+        if (locked.lpSurface != NULL) break;
+
+        hdc = reinterpret_cast<HDC>(static_cast<INT_PTR>(1));
+        if (surface->GetDC(&hdc) != DDERR_OUTOFMEMORY) break;
+        if (hdc != NULL) break;
+
+        if (surface->Release() != 0) break;
+        surface = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    setFail(FALSE);
+    if (surface != NULL) surface->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
 static int testCreateSurfaceInvalidParams(HMODULE hModule)
 {
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
@@ -4589,6 +4680,8 @@ int main(int argc, char** argv)
     if (testBlitRectClipping(hModule) != 0) { fprintf(stderr, "FAIL BlitRectClipping\n"); return 1; }
     fprintf(stderr, "BlitClipper\n"); fflush(stderr);
     if (testBlitClipper(hModule) != 0) { fprintf(stderr, "FAIL BlitClipper\n"); return 1; }
+    fprintf(stderr, "DIBSectionFailure\n"); fflush(stderr);
+    if (testDIBSectionFailure(hModule) != 0) { fprintf(stderr, "FAIL DIBSectionFailure\n"); return 1; }
     fprintf(stderr, "CreateSurfaceInvalidParams\n"); fflush(stderr);
     if (testCreateSurfaceInvalidParams(hModule) != 0) { fprintf(stderr, "FAIL CreateSurfaceInvalidParams\n"); return 1; }
     fprintf(stderr, "InputForwardingAndCursor\n"); fflush(stderr);

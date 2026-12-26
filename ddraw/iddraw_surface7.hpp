@@ -125,6 +125,8 @@ public:
 	Bool hasCaps(DWORD dwCaps) const;
 
 	Bool hasPixelsChanged() const; // pixels has been changes due to blitting or locking
+	HRESULT getInitResult() const { return m_initResult; }
+	void DDrawEmuTestDetachPixels() { m_ddSurfaceDesc2.lpSurface = NULL; }
 
 	DWORD getColorMask() const;
 	BOOL unpackColor(DWORD dwColor, Int32f& r, Int32f& g, Int32f& b, Int32f& a) const;
@@ -190,6 +192,7 @@ private:
 	CDirectDrawSurface7* m_backbuffer;
 	CDirectDrawSurface7* m_backbufferPrevious;
 	Bool m_beingDestroyed;
+	HRESULT m_initResult;
 	Bool m_ownsBackbuffers;
 	CDirectDrawSurface7* m_flippingChain;
 
@@ -201,10 +204,11 @@ private:
 
 	struct Framebuffer
 	{
-	#if DDRAW_OPENGL
 		HDC hDC;
 		HBITMAP hBitmap;
+		HBITMAP hOriginalBitmap;
 
+	#if DDRAW_OPENGL
 		GLuint glTextureId;
 		GLenum glTextureFormat;
 		GLenum glTextureInternalFormat;

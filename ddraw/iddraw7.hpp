@@ -122,7 +122,7 @@ public:
 #if DDRAW_PROXY
 	CDirectDrawSurface7* allocateSurface(LPDIRECTDRAWSURFACE7 lpDDSurface);
 #else
-	CDirectDrawSurface7* allocateSurface(LPDDSURFACEDESC2 lpDDSurfaceDesc2);
+	CDirectDrawSurface7* allocateSurface(LPDDSURFACEDESC2 lpDDSurfaceDesc2, HRESULT* lpHResult = NULL);
 	CDirectDrawPalette* allocatePalette(DWORD dwFlags, LPPALETTEENTRY lpDDColorArray);
 	CDirectDrawClipper* allocateClipper();
 #endif // DDRAW_PROXY
@@ -282,10 +282,17 @@ private:
 		static HMODULE hD3DLibrary;
 		static LPDIRECT3D9 lpD3D;
 		LPDIRECT3DDEVICE9 lpD3DDevice;
+		CRITICAL_SECTION csLockGuard;
+		volatile LONG lLockCounter;
+		volatile DWORD dwOwnerThreadId;
 		D3DDISPLAYMODE d3dDisplayMode;
 		D3DPRESENT_PARAMETERS d3dPresentParams;
 		BOOL bTrippleBuffer;
 		BOOL bMultisample;
+		LPDIRECT3DSURFACE9 lpOffscreenSurface;
+		DWORD dwOffscreenWidth;
+		DWORD dwOffscreenHeight;
+		D3DFORMAT d3dOffscreenFormat;
 	#endif // DDRAW_OPENGL
 	} m_renderDeviceList[1 + RenderDevice::SecondaryDeviceCount];
 

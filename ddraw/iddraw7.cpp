@@ -16,6 +16,10 @@
 
 #include <ddraw/gl_render_context.hpp>
 
+#if DDRAW_DIRECT3D
+#include <d3d9.h>
+#endif // DDRAW_DIRECT3D
+
 #include <resource.h>
 #include <commctrl.h>
 
@@ -39,8 +43,8 @@
 	#if DDRAW_OPENGL
 
 	#elif DDRAW_DIRECT3D
-		HMODULE CDirectDraw7::m_renderDevice.hD3DLibrary = NULL;
-		LPDIRECT3D9 CDirectDraw7::m_renderDevice.lpD3D = NULL;
+		HMODULE CDirectDraw7::RenderDevice::hD3DLibrary = NULL;
+		LPDIRECT3D9 CDirectDraw7::RenderDevice::lpD3D = NULL;
 	#endif // DDRAW_DIRECT3D
 
 		CDirectDraw7* CDirectDraw7::m_instance = NULL;
@@ -71,15 +75,11 @@ CDirectDraw7::CDirectDraw7(CDDrawBaseClass* parentObject)
 	Utils::eraseMemory(&m_renderInfo, sizeof(m_renderInfo));
 	Utils::eraseMemory(&m_renderDeviceList, sizeof(m_renderDeviceList));
 
-	#if DDRAW_OPENGL
-		for (Int32u i = 0; i < GetArrayLength(m_renderDeviceList); i++)
-		{
-			RenderDevice& renderDevice = m_renderDeviceList[i];
-			InitMutex(&renderDevice.csLockGuard);
-		}
-	#elif DDRAW_DIRECT3D
-
-	#endif // DDRAW_DIRECT3D
+	for (Int32u i = 0; i < GetArrayLength(m_renderDeviceList); i++)
+	{
+		RenderDevice& renderDevice = m_renderDeviceList[i];
+		InitMutex(&renderDevice.csLockGuard);
+	}
 
 	m_bHasDisplayMode = FALSE;
 	m_bHasCooperativeLevel = FALSE;
@@ -142,7 +142,22 @@ CDirectDraw7::~CDirectDraw7(Void)
 		}
 
 	#elif DDRAW_DIRECT3D
-
+		for (Int32u i = 0; i < GetArrayLength(m_renderDeviceList); i++)
+		{
+			RenderDevice& renderDevice = m_renderDeviceList[i];
+			if (renderDevice.lpOffscreenSurface != NULL)
+			{
+				renderDevice.lpOffscreenSurface->Release();
+				renderDevice.lpOffscreenSurface = NULL;
+			}
+			if (renderDevice.lpD3DDevice != NULL)
+			{
+				renderDevice.lpD3DDevice->Release();
+				renderDevice.lpD3DDevice = NULL;
+			}
+			renderDevice.bInitialized = FALSE;
+			DeleteMutex(&renderDevice.csLockGuard);
+		}
 	#endif // DDRAW_DIRECT3D
 
 	DDrawDebugLog("~CDirectDraw7 release dc");
@@ -530,26 +545,35 @@ HRESULT STDCALL CDirectDraw7::CreateSurface(LPDDSURFACEDESC2 lpDDSurfaceDesc2, L
 	{
 		initializeWindow();
 
-		CDirectDrawSurface7* surface = allocateSurface(lpDDSurfaceDesc2);
-		*lplpDDSurface = reinterpret_cast<LPDIRECTDRAWSURFACE7>(surface->getInterfacePointer());
-		void** vt = *reinterpret_cast<void***>(*lplpDDSurface);
-		DDrawDebugLog("CreateSurface returned surface=%p iface=%p vtbl=%p slot24=%p", surface, *lplpDDSurface, vt, vt[24]);
-
-		if (surface->isPrimarySurface())
+		HRESULT surfaceResult = DDERR_OUTOFMEMORY;
+		CDirectDrawSurface7* surface = allocateSurface(lpDDSurfaceDesc2, &surfaceResult);
+		if (surface == NULL)
 		{
-			assert(m_primarySurface == NULL);
-			m_primarySurface = surface;
-
-		#if DDRAW_USE_RENDER_THREAD
-			m_renderInfo.directDraw = this;
-			m_renderInfo.terminated = False;
-			m_renderInfo.hThread = ::CreateThread(NULL, 0, renderProcedure, &m_renderInfo, CREATE_SUSPENDED, &m_renderInfo.dwThreadId);
-		
-			::ResumeThread(m_renderInfo.hThread);
-		#endif // DDRAW_USE_RENDER_THREAD
+			*lplpDDSurface = NULL;
+			hResult = surfaceResult;
 		}
+		else
+		{
+			*lplpDDSurface = reinterpret_cast<LPDIRECTDRAWSURFACE7>(surface->getInterfacePointer());
+			void** vt = *reinterpret_cast<void***>(*lplpDDSurface);
+			DDrawDebugLog("CreateSurface returned surface=%p iface=%p vtbl=%p slot24=%p", surface, *lplpDDSurface, vt, vt[24]);
 
-		hResult = DD_OK;
+			if (surface->isPrimarySurface())
+			{
+				assert(m_primarySurface == NULL);
+				m_primarySurface = surface;
+
+			#if DDRAW_USE_RENDER_THREAD
+				m_renderInfo.directDraw = this;
+				m_renderInfo.terminated = False;
+				m_renderInfo.hThread = ::CreateThread(NULL, 0, renderProcedure, &m_renderInfo, CREATE_SUSPENDED, &m_renderInfo.dwThreadId);
+			
+				::ResumeThread(m_renderInfo.hThread);
+			#endif // DDRAW_USE_RENDER_THREAD
+			}
+
+			hResult = DD_OK;
+		}
 	}
 
 #endif // DDRAW_PROXY
@@ -944,6 +968,7 @@ HRESULT STDCALL CDirectDraw7::GetAvailableVidMem(LPDDSCAPS2 lpDDSCaps2, LPDWORD 
 	hResult = DDrawCallMethod(GetAvailableVidMem)(lpDDSCaps2, lpdwTotal, lpdwFree);
 #else
 
+#if DDRAW_OPENGL
 	acquireRenderDevice();
 
 	if (lpdwFree != NULL)
@@ -1023,6 +1048,7 @@ HRESULT STDCALL CDirectDraw7::GetAvailableVidMem(LPDDSCAPS2 lpDDSCaps2, LPDWORD 
 	}
 
 	releaseRenderDevice();
+#endif // DDRAW_OPENGL
 
 	// In case something has failed...
 	if ((lpdwTotal != NULL) && (*lpdwTotal == 0))
@@ -1055,6 +1081,7 @@ HRESULT STDCALL CDirectDraw7::GetSurfaceFromDC(HDC hDC, LPDIRECTDRAWSURFACE7 *lp
 		hResult = DDERR_NOTFOUND;
 		*lplpDDSurface = NULL;
 
+#if DDRAW_OPENGL
 		CDirectDrawSurface7* surface = m_surfaceList.firstEntry;
 		while (surface != NULL)
 		{
@@ -1067,6 +1094,9 @@ HRESULT STDCALL CDirectDraw7::GetSurfaceFromDC(HDC hDC, LPDIRECTDRAWSURFACE7 *lp
 			
 			surface = surface->m_listEntry.next;
 		}
+#else
+			hResult = DDERR_UNSUPPORTED;
+#endif // DDRAW_OPENGL
 	} else hResult = DDERR_INVALIDPARAMS;
 	
 #endif // DDRAW_PROXY
@@ -1156,9 +1186,10 @@ HRESULT STDCALL CDirectDraw7::EvaluateMode(DWORD dwFlags, DWORD *pSecondsUntilTi
 CDirectDrawSurface7* CDirectDraw7::allocateSurface(LPDIRECTDRAWSURFACE7 lpDDSurface)
 #else
 #define _ThisParams this, lpDDSurfaceDesc2
-CDirectDrawSurface7* CDirectDraw7::allocateSurface(LPDDSURFACEDESC2 lpDDSurfaceDesc2)
+CDirectDrawSurface7* CDirectDraw7::allocateSurface(LPDDSURFACEDESC2 lpDDSurfaceDesc2, HRESULT* lpHResult)
 #endif // DDRAW_PROXY
 {
+#if DDRAW_PROXY
 	if (m_parentObject == NULL)
 		return new CDirectDrawSurface7(_ThisParams);
 
@@ -1197,14 +1228,76 @@ CDirectDrawSurface7* CDirectDraw7::allocateSurface(LPDDSURFACEDESC2 lpDDSurfaceD
 	}
 	#undef _ThisParams
 
-	if (output != NULL)
-	{
-	#if !DDRAW_PROXY
-		insertSurfaceToList(output);
-	#endif // DDRAW_PROXY
-	} else DDrawErrorLog("Cannot allocate surface!");
+	if (output == NULL)
+		DDrawErrorLog("Cannot allocate surface!");
 
 	return output;
+#else
+	CDDrawBaseClass* wrapper = NULL;
+	CDirectDrawSurface7* output = NULL;
+
+	if (m_parentObject == NULL)
+	{
+		output = new CDirectDrawSurface7(_ThisParams);
+	}
+	else
+	{
+		switch (m_parentObject->getInterfaceType())
+		{
+			case DxEmu::TypeIDirectDraw1:
+			{
+				CDirectDrawSurface1* instance = new CDirectDrawSurface1(_ThisParams);
+				wrapper = instance;
+				output = instance->getChildObject();
+				break;
+			}
+			case DxEmu::TypeIDirectDraw2:
+			{
+				CDirectDrawSurface2* instance = new CDirectDrawSurface2(_ThisParams);
+				wrapper = instance;
+				output = instance->getChildObject();
+				break;
+			}
+			/*case DxEmu::TypeIDirectDraw3:
+			{
+				CDirectDrawSurface3* instance = new CDirectDrawSurface3(_ThisParams);
+				wrapper = instance;
+				output = instance->getChildObject();
+				break;
+			}*/
+			case DxEmu::TypeIDirectDraw4:
+			{
+				CDirectDrawSurface4* instance = new CDirectDrawSurface4(_ThisParams);
+				wrapper = instance;
+				output = instance->getChildObject();
+				break;
+			}
+			case DxEmu::TypeIDirectDraw7:
+			{
+				output = new CDirectDrawSurface7(_ThisParams);
+				break;
+			}	
+		}
+	}
+	#undef _ThisParams
+
+	const HRESULT initResult = (output != NULL) ? output->getInitResult() : DDERR_GENERIC;
+	if (FAILED(initResult))
+	{
+		if (lpHResult != NULL)
+			*lpHResult = initResult;
+		delete output;
+		delete wrapper;
+		DDrawErrorLog("Cannot allocate surface!");
+		return NULL;
+	}
+
+	if (lpHResult != NULL)
+		*lpHResult = DD_OK;
+
+	insertSurfaceToList(output);
+	return output;
+#endif // DDRAW_PROXY
 }
 
 #if !DDRAW_PROXY
@@ -1586,73 +1679,104 @@ Bool CDirectDraw7::initializeRenderingDevice()
 
 #elif DDRAW_DIRECT3D
 
-	if (m_renderDevice.hD3DLibrary == NULL)
-		m_renderDevice.hD3DLibrary = LoadLibrary("d3d9.dll");
+	// Load d3d9.dll once.
+	if (RenderDevice::hD3DLibrary == NULL)
+		RenderDevice::hD3DLibrary = ::LoadLibraryA("d3d9.dll");
 
-	if (m_renderDevice.lpD3D == NULL)
+	if (RenderDevice::hD3DLibrary == NULL)
 	{
-		m_renderDevice.lpD3D = ::Direct3DCreate9(D3D_SDK_VERSION);
-		DDrawDebugLog("D3D9 interface [0x%p]", m_renderDevice.lpD3D);
+		DDrawErrorLog("Unable to load d3d9.dll!");
+		return False;
 	}
 
-	hResult = m_renderDevice.lpD3D->GetAdapterDisplayMode(D3DADAPTER_DEFAULT, &m_renderDevice.d3dDisplayMode);
-	if (hResult == D3D_OK)
+	typedef IDirect3D9* (WINAPI *Direct3DCreate9Proc)(UINT);
+	Direct3DCreate9Proc createD3D = reinterpret_cast<Direct3DCreate9Proc>(
+		::GetProcAddress(RenderDevice::hD3DLibrary, "Direct3DCreate9"));
+
+	if (createD3D == NULL)
 	{
-		Utils::eraseMemory(&m_renderDevice.d3dPresentParams, sizeof(m_renderDevice.d3dPresentParams));
-		m_renderDevice.d3dPresentParams.Windowed = TRUE;
-		m_renderDevice.d3dPresentParams.SwapEffect = D3DSWAPEFFECT_DISCARD;
-		m_renderDevice.d3dPresentParams.BackBufferFormat = m_renderDevice.d3dDisplayMode.Format; //D3DFMT_A8R8G8B8;
-		m_renderDevice.d3dPresentParams.BackBufferWidth = m_window.backbuffer.dwWidth
-		m_renderDevice.d3dPresentParams.BackBufferHeight = m_window.backbuffer.dwHeight;
-		m_renderDevice.d3dPresentParams.EnableAutoDepthStencil = TRUE;
-		m_renderDevice.d3dPresentParams.AutoDepthStencilFormat = D3DFMT_D16;
-		//m_renderDevice.d3dPresentParams.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
-		//m_renderDevice.d3dPresentParams.FullScreen_PresentationInterval = D3DPRESENT_INTERVAL_DEFAULT;
+		DDrawErrorLog("Direct3DCreate9 not found!");
+		return False;
+	}
 
-		if (m_renderDevice.bTrippleBuffer == TRUE)
-			m_renderDevice.d3dPresentParams.BackBufferCount = 2;
-		else m_renderDevice.d3dPresentParams.BackBufferCount = 1;
+	if (RenderDevice::lpD3D == NULL)
+		RenderDevice::lpD3D = createD3D(D3D_SDK_VERSION);
 
-		if (m_renderDevice.bMultisample == TRUE)
+	if (RenderDevice::lpD3D == NULL)
+	{
+		DDrawErrorLog("Direct3DCreate9 failed!");
+		return False;
+	}
+
+	if ((m_window.hDC = ::GetDC(m_window.hRenderWnd)) == 0)
+	{
+		DDrawDebugLog("Waiting for device context...");
+		for (Int32u i = 0; i < 666; i++)
 		{
-			for (D3DMULTISAMPLE_TYPE d3dMultiSampleType = D3DMULTISAMPLE_16_SAMPLES; d3dMultiSampleType >= D3DMULTISAMPLE_2_SAMPLES; d3dMultiSampleType = D3DMULTISAMPLE_TYPE(d3dMultiSampleType - 1))
-			{
-				if (m_renderDevice.lpD3D->CheckDeviceMultiSampleType(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, m_renderDevice.d3dDisplayMode.Format, TRUE, d3dMultiSampleType, NULL) == D3D_OK)
-				{
-					m_renderDevice.d3dPresentParams.MultiSampleType = d3dMultiSampleType;
-					break;
-				}
-			}
-		}
-
-		DWORD dwVertexProcessingType[] = {D3DCREATE_HARDWARE_VERTEXPROCESSING, D3DCREATE_SOFTWARE_VERTEXPROCESSING};
-		for (Int32u i = 0; i < GetArrayLength(dwVertexProcessingType); i++)
-		{
-			hResult = m_renderDevice.lpD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hWnd, dwVertexProcessingType[i], &m_renderDevice.d3dPresentParams, &m_renderDevice.lpD3DDevice);
-			if (hResult == D3D_OK)
+			if ((m_window.hDC = ::GetDC(m_window.hRenderWnd)) != 0)
 				break;
-		}
-
-		DDrawDebugLog("D3DDevice9 interface [0x%p]", m_renderDevice.lpD3DDevice);
-
-		if (hResult == D3D_OK)
-		{
-			m_renderDevice.lpD3DDevice->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-			m_renderDevice.lpD3DDevice->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-			m_renderDevice.lpD3DDevice->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-			m_renderDevice.lpD3DDevice->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-			m_renderDevice.lpD3DDevice->SetRenderState(D3DRS_ZENABLE, TRUE);
-
-			m_renderDevice.lpD3DDevice->SetRenderState(D3DRS_LIGHTING, FALSE);
-			m_renderDevice.lpD3DDevice->SetRenderState(D3DRS_SPECULARENABLE, FALSE);
-			m_renderDevice.lpD3DDevice->SetRenderState(D3DRS_AMBIENT, 0xFFFFFFFF);
-
-			m_renderDevice.lpD3DDevice->SetRenderState(D3DRS_MULTISAMPLEANTIALIAS, m_renderDevice.bMultisample);
-
-			//m_renderDevice.lpD3DDevice->SetRenderState(D3DRS_NORMALIZENORMALS, TRUE);
-			//m_renderDevice.lpD3DDevice->SetRenderState(D3DRS_SHADEMODE, D3DSHADE_GOURAUD);
+			::Sleep(1);
 		}
 	}
+
+	IDirect3D9* d3d = RenderDevice::lpD3D;
+	RenderDevice& renderDevice = m_renderDeviceList[0];
+
+	if (FAILED(d3d->GetAdapterDisplayMode(D3DADAPTER_DEFAULT, &renderDevice.d3dDisplayMode)))
+	{
+		DDrawErrorLog("GetAdapterDisplayMode failed!");
+		return False;
+	}
+
+	ZeroMemory(&renderDevice.d3dPresentParams, sizeof(renderDevice.d3dPresentParams));
+	renderDevice.d3dPresentParams.Windowed = TRUE;
+	renderDevice.d3dPresentParams.SwapEffect = D3DSWAPEFFECT_DISCARD;
+	renderDevice.d3dPresentParams.BackBufferFormat = renderDevice.d3dDisplayMode.Format;
+	renderDevice.d3dPresentParams.BackBufferWidth = m_window.backbuffer.dwWidth;
+	renderDevice.d3dPresentParams.BackBufferHeight = m_window.backbuffer.dwHeight;
+	renderDevice.d3dPresentParams.hDeviceWindow = m_window.hRenderWnd;
+	renderDevice.d3dPresentParams.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+	renderDevice.d3dPresentParams.EnableAutoDepthStencil = FALSE;
+
+	renderDevice.bTrippleBuffer = FALSE;
+	renderDevice.bMultisample = FALSE;
+
+	DWORD behaviorFlags = D3DCREATE_MIXED_VERTEXPROCESSING;
+	HRESULT hResult = d3d->CreateDevice(
+		D3DADAPTER_DEFAULT,
+		D3DDEVTYPE_HAL,
+		m_window.hRenderWnd,
+		behaviorFlags,
+		&renderDevice.d3dPresentParams,
+		&renderDevice.lpD3DDevice);
+
+	if (FAILED(hResult))
+	{
+		DDrawDebugLog("Hardware device creation failed, trying software vertex processing...");
+		hResult = d3d->CreateDevice(
+			D3DADAPTER_DEFAULT,
+			D3DDEVTYPE_HAL,
+			m_window.hRenderWnd,
+			D3DCREATE_SOFTWARE_VERTEXPROCESSING,
+			&renderDevice.d3dPresentParams,
+			&renderDevice.lpD3DDevice);
+	}
+
+	if (FAILED(hResult) || renderDevice.lpD3DDevice == NULL)
+	{
+		DDrawErrorLog("CreateDevice failed: 0x%08X", hResult);
+		return False;
+	}
+
+	renderDevice.lpD3DDevice->SetRenderState(D3DRS_LIGHTING, FALSE);
+	renderDevice.lpD3DDevice->SetRenderState(D3DRS_ZENABLE, FALSE);
+	renderDevice.lpD3DDevice->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+
+	renderDevice.bInitialized = TRUE;
+
+	updateViewport();
+
+	return True;
 #endif // DDRAW_OPENGL
 
 	return True;
@@ -1660,6 +1784,29 @@ Bool CDirectDraw7::initializeRenderingDevice()
 
 Bool CDirectDraw7::updateViewport()
 {
+#if !DDRAW_OPENGL
+	RenderDevice& renderDevice = getRenderDevice(RenderDevice::PrimaryDeviceIndex);
+	if (renderDevice.lpD3DDevice == NULL)
+		return False;
+
+	D3DVIEWPORT9 viewport;
+	viewport.X = 0;
+	viewport.Y = 0;
+	viewport.Width = m_window.backbuffer.dwWidth;
+	viewport.Height = m_window.backbuffer.dwHeight;
+	viewport.MinZ = 0.0f;
+	viewport.MaxZ = 1.0f;
+	renderDevice.lpD3DDevice->SetViewport(&viewport);
+
+	D3DMATRIX identity;
+	ZeroMemory(&identity, sizeof(identity));
+	identity._11 = 1.0f; identity._22 = 1.0f; identity._33 = 1.0f; identity._44 = 1.0f;
+	renderDevice.lpD3DDevice->SetTransform(D3DTS_PROJECTION, &identity);
+	renderDevice.lpD3DDevice->SetTransform(D3DTS_VIEW, &identity);
+	renderDevice.lpD3DDevice->SetTransform(D3DTS_WORLD, &identity);
+
+	return True;
+#else
 	// TODO: We should have some global mutex for this!
 	const HDC hCurrentDC = ::wglGetCurrentDC();
 	const HGLRC hCurrentRC = ::wglGetCurrentContext();
@@ -1704,6 +1851,7 @@ Bool CDirectDraw7::updateViewport()
 		::wglMakeCurrent(hCurrentDC, hCurrentRC);
 
 	return True;
+#endif // DDRAW_OPENGL
 }
 
 Bool CDirectDraw7::isWindowedMode() const
@@ -2592,6 +2740,7 @@ LRESULT CALLBACK CDirectDraw7::windowProcedure(HWND hWnd, UINT uMsg, WPARAM wPar
 					allowSize = False;
 			}
 
+
 			if (allowMove)
 			{
 				directDraw->updateWindowCoords();
@@ -2723,12 +2872,37 @@ Bool CDirectDraw7::acquireRenderDevice(Int32u deviceIndex)
 
 			LockMutex(&renderDevice.csLockGuard);
 
+#if DDRAW_OPENGL
 			GLRenderContext* renderContext = renderDevice.renderContext;
 			if (renderContext == NULL)
 			{
 				UnlockMutex(&renderDevice.csLockGuard);
 				return False;
 			}
+#endif // DDRAW_OPENGL
+
+#if !DDRAW_OPENGL
+			if (renderDevice.lpD3DDevice == NULL)
+			{
+				UnlockMutex(&renderDevice.csLockGuard);
+				return False;
+			}
+			HRESULT coop = renderDevice.lpD3DDevice->TestCooperativeLevel();
+			if (coop == D3DERR_DEVICELOST)
+			{
+				UnlockMutex(&renderDevice.csLockGuard);
+				return False;
+			}
+			if (coop == D3DERR_DEVICENOTRESET)
+			{
+				HRESULT hr = renderDevice.lpD3DDevice->Reset(&renderDevice.d3dPresentParams);
+				if (FAILED(hr))
+				{
+					UnlockMutex(&renderDevice.csLockGuard);
+					return False;
+				}
+			}
+#endif // DDRAW_OPENGL
 
 		#if !DDRAW_NO_LOCK_MSG
 			if (/*(renderDevice.lLockCounter >= 1) || */((renderDevice.dwOwnerThreadId != 0) && (renderDevice.dwOwnerThreadId != dwThreadId)))
@@ -2739,7 +2913,9 @@ Bool CDirectDraw7::acquireRenderDevice(Int32u deviceIndex)
 			renderDevice.dwOwnerThreadId = dwThreadId;
 			AtomicInc(&renderDevice.lLockCounter);
 
+#if DDRAW_OPENGL
 			renderContext->bind();
+#endif // DDRAW_OPENGL
 			return True;
 		}
 
@@ -2760,9 +2936,11 @@ Bool CDirectDraw7::releaseRenderDevice()
 		if (renderDevice.dwOwnerThreadId != dwThreadId)
 			continue;
 
+#if DDRAW_OPENGL
 		GLRenderContext* renderContext = renderDevice.renderContext;
 		if (renderContext == NULL)
 			return False;
+#endif // DDRAW_OPENGL
 
 #if !DDRAW_NO_LOCK_MSG
 		if ((renderDevice.lLockCounter <= 0) || (renderDevice.dwOwnerThreadId == 0))
@@ -2773,8 +2951,10 @@ Bool CDirectDraw7::releaseRenderDevice()
 		if (AtomicDec(&renderDevice.lLockCounter) == 0)
 		{
 			renderDevice.dwOwnerThreadId = 0;
+#if DDRAW_OPENGL
 			renderContext->unbind();
 
+#endif // DDRAW_OPENGL
 			UnlockMutex(&renderDevice.csLockGuard);
 		} else DDrawErrorLog("Multiple locks detected!");
 
@@ -2833,6 +3013,7 @@ Bool CDirectDraw7::renderFrame()
 
 	if ((!primarySurface->isSurfaceLocked()) /*&& (primarySurface->hasPixelsChanged())*/)
 	{
+#if DDRAW_OPENGL
 		// Hold the render device for the whole frame: one bind and one unbind per frame.
 		acquireRenderDevice(RenderDevice::PrimaryDeviceIndex);
 
@@ -2843,7 +3024,109 @@ Bool CDirectDraw7::renderFrame()
 		renderContext->swapBuffers();
 
 		releaseRenderDevice();
-	}
+#elif DDRAW_DIRECT3D
+		acquireRenderDevice(RenderDevice::PrimaryDeviceIndex);
+
+		RenderDevice& renderDevice = getRenderDevice(RenderDevice::PrimaryDeviceIndex);
+		if (renderDevice.lpD3DDevice != NULL && primarySurface != NULL)
+		{
+			IDirect3DSurface9* backBuffer = NULL;
+			if (SUCCEEDED(renderDevice.lpD3DDevice->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)))
+			{
+				const DWORD dwWidth = primarySurface->m_ddSurfaceDesc2.dwWidth;
+				const DWORD dwHeight = primarySurface->m_ddSurfaceDesc2.dwHeight;
+				const DWORD dwBpp = primarySurface->m_ddSurfaceDesc2.ddpfPixelFormat.dwRGBBitCount;
+
+				D3DFORMAT srcFormat = D3DFMT_UNKNOWN;
+				if (dwBpp == 8) srcFormat = D3DFMT_A8R8G8B8;
+				else if (dwBpp == 32) srcFormat = D3DFMT_A8R8G8B8;
+				else if (dwBpp == 16) srcFormat = D3DFMT_X1R5G5B5;
+
+				if (srcFormat != D3DFMT_UNKNOWN && primarySurface->m_ddSurfaceDesc2.lpSurface != NULL)
+				{
+					// Cache the offscreen plain surface; recreate only on dimension/format change.
+					if (renderDevice.lpOffscreenSurface != NULL &&
+						(renderDevice.dwOffscreenWidth != dwWidth ||
+						 renderDevice.dwOffscreenHeight != dwHeight ||
+						 renderDevice.d3dOffscreenFormat != srcFormat))
+					{
+						renderDevice.lpOffscreenSurface->Release();
+						renderDevice.lpOffscreenSurface = NULL;
+					}
+
+					if (renderDevice.lpOffscreenSurface == NULL)
+					{
+						if (SUCCEEDED(renderDevice.lpD3DDevice->CreateOffscreenPlainSurface(
+																					dwWidth, dwHeight, srcFormat, D3DPOOL_SYSTEMMEM, &renderDevice.lpOffscreenSurface, NULL)))
+						{
+							renderDevice.dwOffscreenWidth = dwWidth;
+							renderDevice.dwOffscreenHeight = dwHeight;
+							renderDevice.d3dOffscreenFormat = srcFormat;
+						}
+					}
+
+					IDirect3DSurface9* srcSurface = renderDevice.lpOffscreenSurface;
+					if (srcSurface != NULL)
+					{
+						D3DLOCKED_RECT lockedRect;
+						if (SUCCEEDED(srcSurface->LockRect(&lockedRect, NULL, 0)))
+						{
+							const BYTE* pSrc = reinterpret_cast<const BYTE*>(primarySurface->m_ddSurfaceDesc2.lpSurface);
+							BYTE* pDst = reinterpret_cast<BYTE*>(lockedRect.pBits);
+							const LONG srcPitch = primarySurface->m_ddSurfaceDesc2.lPitch;
+
+							if (dwBpp == 8)
+							{
+								// Look up palette colors for 8-bit palettized surfaces.
+								PALETTEENTRY paletteEntries[256];
+								Utils::eraseMemory(paletteEntries, sizeof(paletteEntries));
+								CDirectDrawPalette* palette = primarySurface->m_palette;
+								if (palette != NULL)
+								{
+									LPPALETTEENTRY pEntries = palette->getEntriesPointer();
+									DWORD dwCount = palette->getEntryCount();
+									if (pEntries != NULL && dwCount > 0)
+									{
+										if (dwCount > 256) dwCount = 256;
+										Utils::copyMemory(paletteEntries, pEntries, dwCount * sizeof(PALETTEENTRY));
+									}
+								}
+
+								for (DWORD y = 0; y < dwHeight; y++)
+								{
+									const BYTE* pSrcRow = pSrc + y * srcPitch;
+									DWORD* pDstRow = reinterpret_cast<DWORD*>(pDst + y * lockedRect.Pitch);
+									for (DWORD x = 0; x < dwWidth; x++)
+									{
+										BYTE idx = pSrcRow[x];
+										PALETTEENTRY& pe = paletteEntries[idx];
+										pDstRow[x] = (pe.peRed) | (pe.peGreen << 8) | (pe.peBlue << 16) | 0xFF000000;
+									}
+								}
+							}
+							else
+							{
+								const LONG copyPitch = (srcPitch < lockedRect.Pitch) ? srcPitch : lockedRect.Pitch;
+								for (DWORD y = 0; y < dwHeight; y++)
+								{
+									memcpy(pDst + y * lockedRect.Pitch, pSrc + y * srcPitch, copyPitch);
+								}
+							}
+							srcSurface->UnlockRect();
+						}
+						renderDevice.lpD3DDevice->StretchRect(srcSurface, NULL, backBuffer, NULL, D3DTEXF_NONE);
+					}
+				}
+
+				backBuffer->Release();
+			}
+
+			renderDevice.lpD3DDevice->Present(NULL, NULL, NULL, NULL);
+		}
+
+		releaseRenderDevice();
+#endif // DDRAW_OPENGL
+}
 
 	primarySurface->releaseAccess();
 

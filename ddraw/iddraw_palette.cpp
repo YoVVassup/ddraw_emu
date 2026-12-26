@@ -134,6 +134,7 @@ HRESULT CDirectDrawPalette::initializeInternal(LPDIRECTDRAW lpDD, DWORD dwFlags,
 		}
 
 		m_directDraw->initializeWindow();
+#if DDRAW_OPENGL
 		m_directDraw->acquireRenderDevice();
 
 		//*glEnable(GL_TEXTURE_2D); DDrawGLCheckError();
@@ -163,6 +164,7 @@ HRESULT CDirectDrawPalette::initializeInternal(LPDIRECTDRAW lpDD, DWORD dwFlags,
 		glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
 
 		m_directDraw->releaseRenderDevice();
+#endif // DDRAW_OPENGL
 
 		hResult = DD_OK;
 	} else hResult = DDERR_INVALIDPARAMS;
@@ -306,6 +308,7 @@ HRESULT STDCALL CDirectDrawPalette::SetEntries(DWORD dwFlags, DWORD dwStartingEn
 
 			m_directDraw->acquireRenderDevice();
 
+#if DDRAW_OPENGL
 			assert(m_glTextureId != 0);
 			glBindTexture(GL_TEXTURE_2D, m_glTextureId); DDrawGLCheckError();
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 1); DDrawGLCheckError();
@@ -313,6 +316,7 @@ HRESULT STDCALL CDirectDrawPalette::SetEntries(DWORD dwFlags, DWORD dwStartingEn
 			glTexSubImage2D(GL_TEXTURE_2D, 0, dwStartingEntry, 0, dwCount, 0, GL_RGBA, GL_UNSIGNED_BYTE, lpEntries); DDrawGLCheckError();
 
 			glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
+#endif // DDRAW_OPENGL
 			m_directDraw->releaseRenderDevice();
 
 			hResult = DD_OK;

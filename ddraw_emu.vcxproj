@@ -68,7 +68,7 @@
       <ExceptionHandling>Sync</ExceptionHandling>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>delayimp.lib;psapi.lib;dbghelp.lib;ddraw.lib;dxguid.lib;amstrmid.lib;opengl32.lib;ComCtl32.lib;Gdiplus.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>delayimp.lib;psapi.lib;dbghelp.lib;ddraw.lib;dxguid.lib;amstrmid.lib;opengl32.lib;d3d9.lib;ComCtl32.lib;Gdiplus.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OutputFile>$(TargetPath)</OutputFile>
       <ModuleDefinitionFile>ddraw_emu.def</ModuleDefinitionFile>
       <GenerateDebugInformation>true</GenerateDebugInformation>
@@ -76,7 +76,7 @@
       <SubSystem>Windows</SubSystem>
       <ImportLibrary>$(OutDir)ddraw.lib</ImportLibrary>
       <TargetMachine>MachineX86</TargetMachine>
-      <DelayLoadDLLs>user32.dll;GDI32.dll;Gdiplus.dll;opengl32.dll</DelayLoadDLLs>
+      <DelayLoadDLLs>user32.dll;GDI32.dll;Gdiplus.dll;opengl32.dll;d3d9.dll</DelayLoadDLLs>
       <AdditionalLibraryDirectories>$(SolutionDir)3rdparty\directx8\lib\</AdditionalLibraryDirectories>
     </Link>
     <Manifest>
@@ -104,7 +104,7 @@
       <WholeProgramOptimization>true</WholeProgramOptimization>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>delayimp.lib;psapi.lib;dbghelp.lib;ddraw.lib;dxguid.lib;amstrmid.lib;opengl32.lib;ComCtl32.lib;Gdiplus.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>delayimp.lib;psapi.lib;dbghelp.lib;ddraw.lib;dxguid.lib;amstrmid.lib;opengl32.lib;d3d9.lib;ComCtl32.lib;Gdiplus.lib;version.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OutputFile>$(TargetPath)</OutputFile>
       <ModuleDefinitionFile>ddraw_emu.def</ModuleDefinitionFile>
       <GenerateDebugInformation>true</GenerateDebugInformation>
@@ -113,7 +113,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <ImportLibrary>$(OutDir)ddraw_emu.lib</ImportLibrary>
       <TargetMachine>MachineX86</TargetMachine>
-      <DelayLoadDLLs>user32.dll;GDI32.dll;Gdiplus.dll;opengl32.dll</DelayLoadDLLs>
+      <DelayLoadDLLs>user32.dll;GDI32.dll;Gdiplus.dll;opengl32.dll;d3d9.dll</DelayLoadDLLs>
       <AdditionalLibraryDirectories>$(SolutionDir)3rdparty\directx8\lib\</AdditionalLibraryDirectories>
       <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
     </Link>

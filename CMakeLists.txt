@@ -8,6 +8,9 @@ endif()
 
 project(ddraw_emu LANGUAGES C CXX RC)
 
+# Backend selector. OFF = OpenGL (default), ON = Direct3D 9.
+option(DDRAW_DIRECT3D "Build the Direct3D 9 backend instead of OpenGL" OFF)
+
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(FATAL_ERROR
         "ddraw.dll must be 32-bit. Use a 32-bit (i686) MinGW toolchain, "
@@ -23,18 +26,12 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 set(DDRAW_SOURCES
     3rdparty/apihijack.cpp
-    3rdparty/glad_generated/src/gl.c
-    3rdparty/glad_generated/src/wgl.c
-    ddraw/gl_loader.cpp
     dxemu/dxemu_base_class.cpp
     dxemu/dxemu_common.cpp
     ddraw/ddraw_common.cpp
     ddraw/ddraw_main.cpp
     ddraw/ddraw_shader.cpp
     ddraw/ddraw_surface_blit.cpp
-    ddraw/gl_program.cpp
-    ddraw/gl_render_context.cpp
-    ddraw/gl_shader.cpp
     ddraw/iddraw1.cpp
     ddraw/iddraw2.cpp
     ddraw/iddraw4.cpp
@@ -55,6 +52,17 @@ set(DDRAW_SOURCES
     ddraw_emu.def
     ddraw_emu.rc
 )
+
+if(NOT DDRAW_DIRECT3D)
+    list(APPEND DDRAW_SOURCES
+        3rdparty/glad_generated/src/gl.c
+        3rdparty/glad_generated/src/wgl.c
+        ddraw/gl_loader.cpp
+        ddraw/gl_program.cpp
+        ddraw/gl_render_context.cpp
+        ddraw/gl_shader.cpp
+    )
+endif()
 
 add_library(ddraw_emu SHARED ${DDRAW_SOURCES})
 
@@ -94,10 +102,12 @@ target_compile_definitions(ddraw_emu PRIVATE
     $<$<CONFIG:Debug>:_DEBUG>
     $<$<CONFIG:Debug>:DXEMU_DEBUG=1>
     $<$<CONFIG:Release>:NDEBUG>
+    $<$<BOOL:${DDRAW_DIRECT3D}>:DDRAW_DIRECT3D=1>
 )
 
 target_link_libraries(ddraw_emu PRIVATE
     opengl32
+    d3d9
     gdi32
     user32
     ole32
@@ -131,6 +141,7 @@ if(MSVC)
         /DELAYLOAD:GDI32.dll
         /DELAYLOAD:Gdiplus.dll
         /DELAYLOAD:opengl32.dll
+        /DELAYLOAD:d3d9.dll
     )
     # Resource files are resolved relative to the source directory.
     set_source_files_properties(ddraw_emu.rc PROPERTIES COMPILE_OPTIONS "-I${CMAKE_SOURCE_DIR}")

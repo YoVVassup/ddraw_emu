@@ -49,3 +49,34 @@ jobs:
 
       - name: Build and run smoke tests
         run: MINGW_ROOT=/mingw32 ./build.sh ${{ matrix.config }}
+
+  build-d3d9:
+    runs-on: windows-latest
+    env:
+      CMAKE_GENERATOR: Ninja
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW32
+          update: true
+          install: mingw-w64-i686-gcc mingw-w64-i686-cmake mingw-w64-i686-ninja
+          suppress-deprecation-warnings: msystem-mingw32
+
+      - name: Configure (Direct3D 9, compile-only)
+        run: |
+          export PATH=/mingw32/bin:$PATH
+          cmake -S . -B Build/mingw-d3d9 -G Ninja \
+            -D DDRAW_DIRECT3D=ON \
+            -D CMAKE_BUILD_TYPE=Release
+
+      - name: Build (Direct3D 9, compile-only)
+        run: |
+          export PATH=/mingw32/bin:$PATH
+          ninja -C Build/mingw-d3d9

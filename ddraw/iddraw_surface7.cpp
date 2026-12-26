@@ -22,6 +22,22 @@
 
 DDrawImplementPointerTables(LPDIRECTDRAWSURFACE7, CDirectDrawSurface7, 128);
 
+#if !DDRAW_PROXY
+static volatile LONG g_failDIBSection = 0;
+
+extern "C" void STDCALL DDrawEmuTestSetFailDIBSection(BOOL enable)
+{
+	g_failDIBSection = enable ? 1 : 0;
+}
+
+extern "C" void STDCALL DDrawEmuTestDetachSurfacePixels(LPDIRECTDRAWSURFACE7 lpSurface)
+{
+	CDirectDrawSurface7* surface = CDirectDrawSurface7::interfaceCast(lpSurface);
+	if (surface != NULL)
+		surface->DDrawEmuTestDetachPixels();
+}
+#endif // !DDRAW_PROXY
+
 #if DDRAW_PROXY
 CDirectDrawSurface7::CDirectDrawSurface7(LPDIRECTDRAWSURFACE7 lpDDSurface, CDDrawBaseClass* parentObject)
 #else
@@ -65,7 +81,7 @@ CDirectDrawSurface7::CDirectDrawSurface7(CDirectDraw7* directDraw, LPDDSURFACEDE
 	m_parentObject = parentObject;
 
 	acquireAccess();
-	initializeInternal(reinterpret_cast<LPDIRECTDRAW>(directDraw), lpDDSurfaceDesc2);
+	m_initResult = initializeInternal(reinterpret_cast<LPDIRECTDRAW>(directDraw), lpDDSurfaceDesc2);
 	releaseAccess();
 
 #endif // DDRAW_PROXY
@@ -94,15 +110,25 @@ CDirectDrawSurface7::~CDirectDrawSurface7(Void)
 	if (m_clipper != NULL)
 		m_clipper->decreaseReference();
 
-	#if DDRAW_OPENGL
+	Framebuffer* framebuffer = &m_framebuffer;
 
-		Framebuffer* framebuffer = &m_framebuffer;
-
-		if (framebuffer->hDC != NULL)
+	if (framebuffer->hDC != NULL)
+	{
+		if (framebuffer->hOriginalBitmap != NULL)
+		{
+			::SelectObject(framebuffer->hDC, framebuffer->hOriginalBitmap);
+			framebuffer->hOriginalBitmap = NULL;
+		}
+		if (framebuffer->hBitmap != NULL)
 		{
 			::DeleteObject(framebuffer->hBitmap);
-			::DeleteDC(framebuffer->hDC);
+			framebuffer->hBitmap = NULL;
 		}
+		::DeleteDC(framebuffer->hDC);
+		framebuffer->hDC = NULL;
+	}
+
+#if DDRAW_OPENGL
 
 		m_directDraw->acquireRenderDevice();
 
@@ -221,8 +247,6 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 		}
 		m_ddSurfaceDesc2 = *lpDDSurfaceDesc2;
 
-	#if DDRAW_OPENGL
-		
 		if ((m_ddSurfaceDesc2.dwFlags & (DDSD_WIDTH | DDSD_HEIGHT)) != (DDSD_WIDTH | DDSD_HEIGHT))
 		{
 			m_ddSurfaceDesc2.dwFlags |= (DDSD_WIDTH | DDSD_HEIGHT);
@@ -308,31 +332,56 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 			m_ddSurfaceDesc2.ddsCaps.dwCaps |= DDSCAPS_OFFSCREENPLAIN;
 		}
 
-		/*DWORD dwSurfaceSize = m_ddSurfaceDesc2.dwHeight * m_ddSurfaceDesc2.lPitch;
-		m_ddSurfaceDesc2.lpSurface = new Int8u[dwSurfaceSize + 16];
-		Utils::eraseMemory(m_ddSurfaceDesc2.lpSurface, dwSurfaceSize);*/
-
 		Framebuffer* framebuffer = &m_framebuffer;
 		framebuffer->hDC = ::CreateCompatibleDC(m_directDraw->m_window.hDC);
+		if (framebuffer->hDC == NULL)
+		{
+			DDrawErrorLog("Unable to create surface device context!");
+			m_ddSurfaceDesc2.lpSurface = NULL;
+			return DDERR_OUTOFMEMORY;
+		}
 
-		BITMAPINFO bmInfo = {0};
-		bmInfo.bmiHeader.biSize = sizeof(bmInfo.bmiHeader);
-		bmInfo.bmiHeader.biWidth = LONG(m_ddSurfaceDesc2.dwWidth);
-		bmInfo.bmiHeader.biHeight = -LONG(m_ddSurfaceDesc2.dwHeight);
-		bmInfo.bmiHeader.biPlanes = 1;
-		bmInfo.bmiHeader.biBitCount = WORD(m_ddSurfaceDesc2.ddpfPixelFormat.dwRGBBitCount);
-		bmInfo.bmiHeader.biCompression = BI_RGB;
+		struct { BITMAPINFOHEADER header; RGBQUAD colors[256]; } bmInfo = {};
+		bmInfo.header.biSize = sizeof(bmInfo.header);
+		bmInfo.header.biWidth = LONG(m_ddSurfaceDesc2.dwWidth);
+		bmInfo.header.biHeight = -LONG(m_ddSurfaceDesc2.dwHeight);
+		bmInfo.header.biPlanes = 1;
+		bmInfo.header.biBitCount = WORD(m_ddSurfaceDesc2.ddpfPixelFormat.dwRGBBitCount);
+		bmInfo.header.biCompression = BI_RGB;
 
-		const UINT uDibUsage = ((m_ddSurfaceDesc2.ddpfPixelFormat.dwRGBBitCount == 8) ? DIB_PAL_COLORS : DIB_RGB_COLORS);
-		framebuffer->hBitmap = ::CreateDIBSection(framebuffer->hDC, &bmInfo, 
-			uDibUsage, reinterpret_cast<Void**>(&m_ddSurfaceDesc2.lpSurface), NULL, 0);
+		Void* pixels = NULL;
+		if (g_failDIBSection != 0)
+		{
+			framebuffer->hBitmap = NULL;
+		}
+		else
+		{
+			framebuffer->hBitmap = ::CreateDIBSection(framebuffer->hDC, reinterpret_cast<BITMAPINFO*>(&bmInfo),
+				DIB_RGB_COLORS, &pixels, NULL, 0);
+		}
+		if ((framebuffer->hBitmap == NULL) || (pixels == NULL))
+		{
+			DDrawErrorLog("Unable to allocate surface bitmap!");
+			if (framebuffer->hBitmap != NULL)
+			{
+				::DeleteObject(framebuffer->hBitmap);
+				framebuffer->hBitmap = NULL;
+			}
+			::DeleteDC(framebuffer->hDC);
+			framebuffer->hDC = NULL;
+			m_ddSurfaceDesc2.lpSurface = NULL;
+			return DDERR_OUTOFMEMORY;
+		}
 
-		::SelectObject(framebuffer->hDC, framebuffer->hBitmap);
+		m_ddSurfaceDesc2.lpSurface = pixels;
+		framebuffer->hOriginalBitmap = static_cast<HBITMAP>(::SelectObject(framebuffer->hDC, framebuffer->hBitmap));
 		::SelectObject(framebuffer->hDC, ::GetStockObject(WHITE_BRUSH));
 		::SelectObject(framebuffer->hDC, ::GetStockObject(SYSTEM_FONT));
 
 		DDrawDebugLog("Surface[hDC = 0x%p; hBitmap = 0x%p; Width = %d; Height = %d; Bpp = %d; Pixels = 0x%p]", 
 			framebuffer->hDC, framebuffer->hBitmap, m_ddSurfaceDesc2.dwWidth, m_ddSurfaceDesc2.dwHeight, m_ddSurfaceDesc2.ddpfPixelFormat.dwRGBBitCount, m_ddSurfaceDesc2.lpSurface);
+
+#if DDRAW_OPENGL
 
 		// create texture
 		switch (m_ddSurfaceDesc2.ddpfPixelFormat.dwRGBBitCount)
@@ -451,6 +500,8 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 
 		m_directDraw->releaseRenderDevice();
 
+#endif // DDRAW_OPENGL
+
 		// create backbuffers
 		Int32u backbufferCount = getBackbufferCount();
 		if (backbufferCount > 0)
@@ -468,9 +519,13 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 				ddSurfaceDesc2.ddsCaps.dwCaps &= ~(DDSCAPS_COMPLEX | DDSCAPS_FLIP | DDSCAPS_PRIMARYSURFACE | DDSCAPS_FRONTBUFFER | DDSCAPS_OFFSCREENPLAIN | DDSCAPS_OVERLAY | DDSCAPS_VISIBLE);
 				ddSurfaceDesc2.ddsCaps.dwCaps |= DDSCAPS_BACKBUFFER;
 
-				CDirectDrawSurface7* backbuffer = m_directDraw->allocateSurface(&ddSurfaceDesc2);
+				HRESULT backbufferResult = DDERR_OUTOFMEMORY;
+				CDirectDrawSurface7* backbuffer = m_directDraw->allocateSurface(&ddSurfaceDesc2, &backbufferResult);
 				if (backbuffer == NULL)
+				{
 					DDrawErrorLog("Unable to allocate backbuffer!");
+					return backbufferResult;
+				}
 
 				if (previous != NULL)
 					previous->m_backbuffer = backbuffer;
@@ -485,9 +540,12 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 		hResult = DD_OK;
 	} else hResult = DDERR_INVALIDPARAMS;
 
-	#elif DDRAW_DIRECT3D
+#if DDRAW_DIRECT3D
 
-	#endif // DDRAW_OPENGL
+	if (SUCCEEDED(hResult))
+		hResult = DD_OK;
+
+#endif // DDRAW_DIRECT3D
 #endif // DDRAW_PROXY
 
 	return hResult;
@@ -1207,11 +1265,19 @@ HRESULT STDCALL CDirectDrawSurface7::GetDC(HDC FAR *lphDC)
 		validateSystemMemory();
 
 		Framebuffer* framebuffer = getCurrentFramebuffer();
-		*lphDC = framebuffer->hDC;
+		if ((framebuffer->hDC != NULL) && (m_ddSurfaceDesc2.lpSurface != NULL))
+		{
+			*lphDC = framebuffer->hDC;
+			hResult = DD_OK;
+		}
+		else
+		{
+			*lphDC = NULL;
+			DDrawErrorLog("Unable to get surface device context without pixel storage!");
+			hResult = DDERR_OUTOFMEMORY;
+		}
 
 		releaseAccess();
-
-		hResult = DD_OK;
 	} else hResult = DDERR_INVALIDPARAMS;
 
 #endif // DDRAW_PROXY
@@ -1360,6 +1426,7 @@ HRESULT STDCALL CDirectDrawSurface7::Initialize(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 	{
 		CDirectDraw7* directDraw = CDirectDraw7::interfaceCast(reinterpret_cast<LPDIRECTDRAW7>(lpDD));
 		hResult = initializeInternal(reinterpret_cast<LPDIRECTDRAW>(directDraw), lpDDSurfaceDesc2);
+		m_initResult = hResult;
 	}
 
 	releaseAccess();
@@ -1418,7 +1485,15 @@ HRESULT STDCALL CDirectDrawSurface7::Lock(LPRECT lpDestRect, LPDDSURFACEDESC2 lp
 
 			*lpDDSurfaceDesc2 = m_ddSurfaceDesc2;
 			lpDDSurfaceDesc2->lpSurface = lockSurfaceRegion(lpDestRect, dwFlags);
-			hResult = DD_OK;
+			if (lpDDSurfaceDesc2->lpSurface != NULL)
+			{
+				hResult = DD_OK;
+			}
+			else
+			{
+				DDrawErrorLog("Unable to lock surface without pixel storage!");
+				hResult = DDERR_OUTOFMEMORY;
+			}
 		}
 		else
 		{
@@ -2486,6 +2561,7 @@ Bool CDirectDrawSurface7::createFramebuffer()
 	return True;
 #elif DDRAW_DIRECT3D
 
+	return True;
 #endif // DDRAW_OPENGL
 }
 
@@ -2498,6 +2574,7 @@ Bool CDirectDrawSurface7::validateFramebuffer()
 
 #elif DDRAW_DIRECT3D
 
+	return True;
 #endif // DDRAW_OPENGL
 }
 
@@ -2570,6 +2647,7 @@ Bool CDirectDrawSurface7::validateSystemMemory()
 	return True;
 #elif DDRAW_DIRECT3D
 
+	return True;
 #endif // DDRAW_OPENGL
 }
 
@@ -2682,11 +2760,15 @@ BOOL CDirectDrawSurface7::updateSurfaceRegion(const LPRECT lpRect, const LPVOID 
 
 #elif DDRAW_DIRECT3D
 
+	return TRUE;
 #endif // DDRAW_OPENGL
 }
 
 LPVOID CDirectDrawSurface7::lockSurfaceRegion(const LPRECT lpRect, DWORD dwFlags)
 {
+	if (m_ddSurfaceDesc2.lpSurface == NULL)
+		return NULL;
+
 #if DDRAW_OPENGL
 
 	if (m_lockInfo.bIsLocked == TRUE)
@@ -2778,6 +2860,28 @@ LPVOID CDirectDrawSurface7::lockSurfaceRegion(const LPRECT lpRect, DWORD dwFlags
 	return m_lockInfo.lpSurface;
 
 #elif DDRAW_DIRECT3D
+
+	if (m_lockInfo.bIsLocked == TRUE)
+	{
+		DDrawDebugLog("Trying to lock already locked surface!");
+		return NULL;
+	}
+
+	m_lockInfo.bIsLocked = TRUE;
+	m_lockInfo.dwFlags = dwFlags;
+	m_lockInfo.lpRegion = lpRect;
+
+	if (m_lockInfo.lpRegion == NULL)
+	{
+		m_lockInfo.rRegion.left = 0;
+		m_lockInfo.rRegion.top = 0;
+		m_lockInfo.rRegion.right = m_ddSurfaceDesc2.dwWidth;
+		m_lockInfo.rRegion.bottom = m_ddSurfaceDesc2.dwHeight;
+	} else m_lockInfo.rRegion = *m_lockInfo.lpRegion;
+
+	m_lockInfo.dwSize = DirectDraw::getSurfaceRegionSize(lpRect, &m_ddSurfaceDesc2);
+	m_lockInfo.lpSurface = DirectDraw::getSurfaceRegionPointer(lpRect, &m_ddSurfaceDesc2);
+	return m_lockInfo.lpSurface;
 
 #endif // DDRAW_OPENGL
 }
@@ -2880,10 +2984,83 @@ BOOL CDirectDrawSurface7::unlockSurfaceRegion(const LPRECT lpRect)
 
 #elif DDRAW_DIRECT3D
 
+	Utils::eraseMemory(&m_lockInfo, sizeof(m_lockInfo));
+	return TRUE;
+
 #endif // DDRAW_OPENGL
 }
 
 #define DDBLT_FRONTBUFFER 0x80000000
+
+#if DDRAW_DIRECT3D && !DDRAW_OPENGL
+
+namespace
+{
+	inline DWORD readPixel(const BYTE* p, int bpp)
+	{
+		switch (bpp)
+		{
+			case 8: return *p;
+			case 16: return *(const WORD*)p;
+			case 24: return p[0] | (p[1] << 8) | (p[2] << 16);
+			default: return *(const DWORD*)p;
+		}
+	}
+
+	inline void writePixel(BYTE* p, int bpp, DWORD value)
+	{
+		switch (bpp)
+		{
+			case 8: *p = (BYTE)value; break;
+			case 16: *(WORD*)p = (WORD)value; break;
+			case 24: p[0] = (BYTE)value; p[1] = (BYTE)(value >> 8); p[2] = (BYTE)(value >> 16); break;
+			default: *(DWORD*)p = value; break;
+		}
+	}
+
+	// Expands a pixel to 0x00RRGGBB. 16-bit surfaces are R5G6B5.
+	inline DWORD pixelToRgb(DWORD value, int bpp, const PALETTEENTRY* palette)
+	{
+		if (bpp == 8)
+		{
+			const PALETTEENTRY& pe = palette[value];
+			return (DWORD(pe.peRed) << 16) | (DWORD(pe.peGreen) << 8) | pe.peBlue;
+		}
+		if (bpp == 16)
+		{
+			const DWORD r = ((value >> 11) & 0x1F) * 255 / 31;
+			const DWORD g = ((value >> 5) & 0x3F) * 255 / 63;
+			const DWORD b = (value & 0x1F) * 255 / 31;
+			return (r << 16) | (g << 8) | b;
+		}
+		return value & 0x00FFFFFF;
+	}
+
+	// Converts 0x00RRGGBB to the destination pixel format.
+	inline DWORD rgbToPixel(DWORD rgb, int bpp, const PALETTEENTRY* palette)
+	{
+		if (bpp == 16)
+		{
+			const DWORD r = ((rgb >> 16) & 0xFF) * 31 / 255;
+			const DWORD g = ((rgb >> 8) & 0xFF) * 63 / 255;
+			const DWORD b = (rgb & 0xFF) * 31 / 255;
+			return (r << 11) | (g << 5) | b;
+		}
+		if (bpp == 8)
+		{
+			const BYTE r = (BYTE)(rgb >> 16), g = (BYTE)(rgb >> 8), b = (BYTE)rgb;
+			for (int i = 0; i < 256; i++)
+			{
+				if (palette[i].peRed == r && palette[i].peGreen == g && palette[i].peBlue == b)
+					return BYTE(i);
+			}
+			return 0;
+		}
+		return rgb;
+	}
+}
+
+#endif
 
 HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFACE7 lpDDSrcSurface, LPRECT lpSrcRect, DWORD dwFlags, LPDDBLTFX lpDDBltFx)
 {
@@ -3470,6 +3647,180 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 
 #elif DDRAW_DIRECT3D
 
+	const int dstBpp = (int)getBpp(), dstBytes = dstBpp / 8;
+	const LONG dstW = (LONG)getWidth(), dstH = (LONG)getHeight();
+	const RECT bounds = {0, 0, dstW, dstH};
+	BYTE* const dstBase = (BYTE*)m_ddSurfaceDesc2.lpSurface;
+	if (dstBase == NULL)
+		return DDERR_INVALIDPARAMS;
+	const DWORD dstPitch = m_ddSurfaceDesc2.lPitch;
+
+	// Color fill.
+	if ((dwFlags & DDBLT_COLORFILL) == DDBLT_COLORFILL)
+	{
+		const DWORD fill = (lpDDBltFx != NULL) ? lpDDBltFx->dwFillColor : 0;
+		RECT r = lpDestRect ? *lpDestRect : bounds;
+		if (!::IntersectRect(&r, &r, &bounds))
+			return DD_OK;
+		for (LONG y = r.top; y < r.bottom; y++)
+		{
+			BYTE* p = dstBase + y * dstPitch + r.left * dstBytes;
+			for (LONG x = r.left; x < r.right; x++, p += dstBytes)
+				writePixel(p, dstBpp, fill);
+		}
+		return DD_OK;
+	}
+
+	CDirectDrawSurface7* const src = interfaceCast(lpDDSrcSurface);
+	if (src == NULL || src->m_ddSurfaceDesc2.lpSurface == NULL)
+		return DDERR_INVALIDPARAMS;
+
+	const int srcBpp = (int)src->getBpp(), srcBytes = srcBpp / 8;
+	const LONG srcW = (LONG)src->getWidth(), srcH = (LONG)src->getHeight();
+	const BYTE* const srcBase = (const BYTE*)src->m_ddSurfaceDesc2.lpSurface;
+	const DWORD srcPitch = src->m_ddSurfaceDesc2.lPitch;
+
+	CDirectDrawPalette* const srcPal = src->isPalettized() ? src->m_palette : NULL;
+	CDirectDrawPalette* const dstPal = isPalettized() ? m_palette : NULL;
+
+	PALETTEENTRY srcPalette[256] = {};
+	PALETTEENTRY dstPalette[256] = {};
+	if (srcPal != NULL && srcPal->getEntriesPointer() != NULL)
+	{
+		DWORD count = srcPal->getEntryCount();
+		if (count > 256)
+			count = 256;
+		memcpy(srcPalette, srcPal->getEntriesPointer(), count * sizeof(PALETTEENTRY));
+	}
+	if (dstPal != NULL && dstPal->getEntriesPointer() != NULL)
+	{
+		DWORD count = dstPal->getEntryCount();
+		if (count > 256)
+			count = 256;
+		memcpy(dstPalette, dstPal->getEntriesPointer(), count * sizeof(PALETTEENTRY));
+	}
+
+	LPDDCOLORKEY srcKey = ((dwFlags & DDBLT_KEYSRC) == DDBLT_KEYSRC) ? src->getColorKey(DDCKEY_SRCBLT) : NULL;
+	LPDDCOLORKEY dstKey = ((dwFlags & DDBLT_KEYDEST) == DDBLT_KEYDEST) ? getColorKey(DDCKEY_DESTBLT) : NULL;
+
+	const RECT sRect = lpSrcRect ? *lpSrcRect : RECT{0, 0, srcW, srcH};
+	const RECT dRect = lpDestRect ? *lpDestRect : bounds;
+
+	// Clip rectangles: the clipper's region, or the destination rectangle.
+	RECT defaultClip = dRect;
+	LPRGNDATA clipData = NULL;
+	DWORD clipCount = 1;
+	const RECT* clipRects = &defaultClip;
+	if (m_clipper != NULL)
+	{
+		DWORD clipSize = 0;
+		if (SUCCEEDED(m_clipper->GetClipList(NULL, NULL, &clipSize)) && (clipSize >= sizeof(RGNDATAHEADER)))
+		{
+			clipData = (LPRGNDATA)malloc(clipSize);
+			if (clipData != NULL)
+			{
+				DWORD size = clipSize;
+				if (SUCCEEDED(m_clipper->GetClipList(NULL, clipData, &size)))
+				{
+					clipCount = clipData->rdh.nCount;
+					clipRects = (const RECT*)clipData->Buffer;
+				}
+				else
+				{
+					free(clipData);
+					clipData = NULL;
+				}
+			}
+		}
+	}
+
+	const Bool sameFormat = (srcBpp == dstBpp) && ((srcBpp != 8) || (srcPal == dstPal));
+
+	if (sameFormat && srcKey == NULL && dstKey == NULL)
+	{
+		// Plain copy: one memcpy per row.
+		for (DWORD ci = 0; ci < clipCount; ci++)
+		{
+			RECT cr;
+			if (!::IntersectRect(&cr, &clipRects[ci], &dRect) || !::IntersectRect(&cr, &cr, &bounds))
+				continue;
+			for (LONG y = cr.top; y < cr.bottom; y++)
+			{
+				const LONG sy = sRect.top + (y - dRect.top);
+				if (sy < 0 || sy >= srcH)
+					continue;
+				LONG sx = sRect.left + (cr.left - dRect.left);
+				LONG dx = cr.left;
+				LONG count = cr.right - cr.left;
+				if (sx < 0)
+				{
+					count += sx;
+					dx -= sx;
+					sx = 0;
+				}
+				if (sx + count > srcW)
+					count = srcW - sx;
+				if (count <= 0)
+					continue;
+				memcpy(dstBase + y * dstPitch + dx * dstBytes,
+					srcBase + sy * srcPitch + sx * srcBytes, count * srcBytes);
+			}
+		}
+	}
+	else
+	{
+		// 8-bit source to 8-bit destination: map indices once.
+		BYTE indexMap[256];
+		if (srcBpp == 8 && dstBpp == 8)
+		{
+			for (int i = 0; i < 256; i++)
+			{
+				indexMap[i] = (srcPal == dstPal) ? BYTE(i)
+					: BYTE(rgbToPixel(pixelToRgb(BYTE(i), 8, srcPalette), 8, dstPalette));
+			}
+		}
+
+		for (DWORD ci = 0; ci < clipCount; ci++)
+		{
+			RECT cr;
+			if (!::IntersectRect(&cr, &clipRects[ci], &dRect) || !::IntersectRect(&cr, &cr, &bounds))
+				continue;
+			for (LONG y = cr.top; y < cr.bottom; y++)
+			{
+				const LONG sy = sRect.top + (y - dRect.top);
+				if (sy < 0 || sy >= srcH)
+					continue;
+				for (LONG x = cr.left; x < cr.right; x++)
+				{
+					const LONG sx = sRect.left + (x - dRect.left);
+					if (sx < 0 || sx >= srcW)
+						continue;
+
+					const DWORD srcVal = readPixel(srcBase + sy * srcPitch + sx * srcBytes, srcBpp);
+					if (srcKey != NULL && srcVal >= srcKey->dwColorSpaceLowValue && srcVal <= srcKey->dwColorSpaceHighValue)
+						continue;
+
+					BYTE* const dp = dstBase + y * dstPitch + x * dstBytes;
+					if (dstKey != NULL)
+					{
+						const DWORD dstVal = readPixel(dp, dstBpp);
+						if (dstVal >= dstKey->dwColorSpaceLowValue && dstVal <= dstKey->dwColorSpaceHighValue)
+							continue;
+					}
+
+					const DWORD out = (srcBpp == 8 && dstBpp == 8) ? indexMap[srcVal]
+						: rgbToPixel(pixelToRgb(srcVal, srcBpp, srcPalette), dstBpp, dstPalette);
+					writePixel(dp, dstBpp, out);
+				}
+			}
+		}
+	}
+
+	if (clipData != NULL)
+		free(clipData);
+
+	return DD_OK;
+
 #endif // DDRAW_OPENGL
 }
 
@@ -3504,7 +3855,8 @@ HRESULT CDirectDrawSurface7::renderToFramebuffer(Int32u framebufferId)
 				glViewport(0, 0, destWidth, destHeight); DDrawGLCheckError();
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); DDrawGLCheckError();
 
-		glBlitFramebufferEXT(0, 0, width, height, 0, destHeight, destWidth, 0, GL_COLOR_BUFFER_BIT/* | GL_DEPTH_BUFFER_BIT*/, GL_NEAREST); DDrawGLCheckError();		
+		glBlitFramebufferEXT(0, 0, width, height, 0, destHeight, destWidth, 0, GL_COLOR_BUFFER_BIT/* | GL_DEPTH_BUFFER_BIT*/, GL_NEAREST); DDrawGLCheckError();	
+	
 
 		glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0); DDrawGLCheckError();
 		glPopAttrib(); DDrawGLCheckError();
@@ -3514,6 +3866,7 @@ HRESULT CDirectDrawSurface7::renderToFramebuffer(Int32u framebufferId)
 
 #elif DDRAW_DIRECT3D
 
+	return True;
 #endif // DDRAW_OPENGL
 }
 
