@@ -44,7 +44,8 @@ namespace
 
 		// An empty list skips drawing. Other failures use the fallback
 		// rectangle (fail-open), like the GL path.
-		void init(CDirectDrawClipper* clipper, const RECT& fallbackRect)
+		void init(CDirectDrawClipper* clipper, const RECT& fallbackRect,
+			INT offsetX = 0, INT offsetY = 0)
 		{
 			defaultRect = fallbackRect;
 			lpRects = &defaultRect;
@@ -77,6 +78,8 @@ namespace
 
 			dwCount = lpData->rdh.nCount;
 			lpRects = (RECT*)lpData->Buffer;
+			for (DWORD i = 0; i < dwCount; i++)
+				::OffsetRect(&lpRects[i], offsetX, offsetY);
 		}
 
 	private:
@@ -4248,8 +4251,14 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 			return DD_OK;
 
 		// Clip rectangles: the clipper's region, or the destination rectangle.
+		INT clipOffsetX = 0, clipOffsetY = 0;
+		if (m_clipper != NULL && isPrimarySurface() && ((m_directDraw->m_window.dwCoopLevelFlags & DDSCL_FULLSCREEN) != DDSCL_FULLSCREEN))
+		{
+			clipOffsetX = -m_directDraw->m_window.backbuffer.iAdjX;
+			clipOffsetY = -m_directDraw->m_window.backbuffer.iAdjY;
+		}
 		ClipRectList clipRects;
-		clipRects.init(m_clipper, r);
+		clipRects.init(m_clipper, r, clipOffsetX, clipOffsetY);
 
 		// A color fill on a clipped surface must not touch a fully clipped area.
 		if (!clipRectsIntersectRect(clipRects.lpRects, clipRects.dwCount, r))
@@ -4302,8 +4311,14 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 	const RECT dRect = lpDestRect ? *lpDestRect : bounds;
 
 	// Clip rectangles: the clipper's region, or the destination rectangle.
+	INT clipOffsetX = 0, clipOffsetY = 0;
+	if (m_clipper != NULL && isPrimarySurface() && ((m_directDraw->m_window.dwCoopLevelFlags & DDSCL_FULLSCREEN) != DDSCL_FULLSCREEN))
+	{
+		clipOffsetX = -m_directDraw->m_window.backbuffer.iAdjX;
+		clipOffsetY = -m_directDraw->m_window.backbuffer.iAdjY;
+	}
 	ClipRectList clipRects;
-	clipRects.init(m_clipper, dRect);
+	clipRects.init(m_clipper, dRect, clipOffsetX, clipOffsetY);
 
 	// A fully clipped blit must not touch the surface (no texture upload/download).
 	RECT clipTarget;
