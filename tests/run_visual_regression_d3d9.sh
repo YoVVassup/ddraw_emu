@@ -5,6 +5,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+if [ -z "${RA2_GAME_DIR:-}" ]; then
+    echo "[visual-regression-d3d9] SKIP: RA2_GAME_DIR not set"
+    exit 0
+fi
+
 bash tests/build_visual_regression.sh
 
 # Build D3D9 DLL if needed.
@@ -15,10 +20,5 @@ fi
 
 DLL="$(pwd)/bin/mingw/Release/ddraw.dll"
 REF="$(pwd)/tests/reference_menu_d3d9.bmp"
-
-if [ -z "${RA2_GAME_DIR:-}" ]; then
-    echo "[visual-regression-d3d9] SKIP: RA2_GAME_DIR not set"
-    exit 0
-fi
 
 DDRAW_D3D9_REF=1 ./tests/visual_regression_test.exe "$DLL" "$REF"

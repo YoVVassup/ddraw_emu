@@ -2,7 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-MINGW_ROOT="${MINGW_ROOT:-/c/msys64/mingw32}"
+if [ -z "${MINGW_ROOT:-}" ]; then
+    if [ -x /mingw32/bin/g++ ]; then
+        MINGW_ROOT=/mingw32
+    elif [ -x /c/msys64/mingw32/bin/g++ ]; then
+        MINGW_ROOT=/c/msys64/mingw32
+    else
+        MINGW_ROOT="$(dirname "$(command -v g++)")/.."
+    fi
+fi
 export PATH="$MINGW_ROOT/bin:$PATH"
 CXX="$MINGW_ROOT/bin/g++"
 
