@@ -4808,6 +4808,27 @@ static int testBlitClipper(HMODULE hModule)
         if (!smokeExpectPixel(dst, 32, 7, 7, 0x000000FF, "Partial clipper dest key copy1")) break;
         if (!smokeExpectPixelExact(dst, 32, 2, 2, 0x8000FF00, "Partial clipper dest key outside")) break;
 
+        // Blt with both source and destination color keys and a partial clipper.
+        if (!smokeFillSurface(src, 32, 0x000000FF)) break;
+        if (!smokeWritePixel(src, 0, 0, 32, 0x00FF0000)) break;
+        DDCOLORKEY bothSrcKey = {};
+        bothSrcKey.dwColorSpaceLowValue = 0x00FF0000;
+        bothSrcKey.dwColorSpaceHighValue = 0x00FF0000;
+        if (src->SetColorKey(DDCKEY_SRCBLT, &bothSrcKey) != DD_OK) break;
+        if (!smokeFillSurface(dst, 32, 0x8000FF00)) break;
+        if (!smokeWritePixel(dst, 1, 0, 32, 0x80FF0000)) break;
+        DDCOLORKEY bothDstKey = {};
+        bothDstKey.dwColorSpaceLowValue = 0x80FF0000;
+        bothDstKey.dwColorSpaceHighValue = 0x80FF0000;
+        if (dst->SetColorKey(DDCKEY_DESTBLT, &bothDstKey) != DD_OK) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRC | DDBLT_KEYDEST, NULL) != DD_OK) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x8000FF00, "Partial clipper both keys src key")) break;
+        if (!smokeExpectPixelExact(dst, 32, 1, 0, 0x80FF0000, "Partial clipper both keys dest key")) break;
+        if (!smokeExpectPixel(dst, 32, 0, 1, 0x000000FF, "Partial clipper both keys copy0")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 1, 0x000000FF, "Partial clipper both keys copy1")) break;
+        if (!smokeExpectPixel(dst, 32, 7, 7, 0x000000FF, "Partial clipper both keys rect1")) break;
+        if (!smokeExpectPixelExact(dst, 32, 2, 2, 0x8000FF00, "Partial clipper both keys outside")) break;
+
         if (dst->SetClipper(NULL) != DD_OK) break;
         if (clipper->Release() != 0) break;
         clipper = NULL;
