@@ -940,9 +940,7 @@ HRESULT STDCALL CDirectDrawSurface7::BltFast(DWORD dwX, DWORD dwY, LPDIRECTDRAWS
 
 	if (lpDDSrcSurface != NULL)
 	{
-		if (m_clipper == NULL)
-		{
-			DWORD dwBltFlags = 0;
+		DWORD dwBltFlags = 0;
 			if ((dwFlags & DDBLTFAST_SRCCOLORKEY) == DDBLTFAST_SRCCOLORKEY)
 				dwBltFlags |= DDBLT_KEYSRC;
 
@@ -973,7 +971,6 @@ HRESULT STDCALL CDirectDrawSurface7::BltFast(DWORD dwX, DWORD dwY, LPDIRECTDRAWS
 			RECT rDestRect = {dwX, dwY, dwX + dwWidth, dwY + dwHeight};
 
 			hResult = Blt(&rDestRect, lpDDSrcSurface, lpSrcRect, dwBltFlags, NULL);
-		} else hResult = DDERR_UNSUPPORTED;
 
 		if (hResult == DD_OK)
 			renderFrameIfPrimary();

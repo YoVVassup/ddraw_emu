@@ -4847,6 +4847,12 @@ static int testBlitClipper(HMODULE hModule)
         if (!smokeExpectPixel(dst, 32, 1, 7, 0x00112233, "Scattered clip rect3")) break;
         if (!smokeExpectPixel(dst, 32, 2, 2, 0x00445566, "Scattered clip gap0")) break;
 
+        // BltFast must also respect the active clipper.
+        if (!smokeFillSurface(dst, 32, 0x00445566)) break;
+        if (dst->BltFast(0, 0, src, NULL, DDBLTFAST_WAIT) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00112233, "BltFast clip rect0")) break;
+        if (!smokeExpectPixel(dst, 32, 2, 2, 0x00445566, "BltFast clip gap")) break;
+
         if (dst->SetClipper(NULL) != DD_OK) break;
         if (clipper->Release() != 0) break;
         clipper = NULL;
