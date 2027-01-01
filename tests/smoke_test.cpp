@@ -4725,6 +4725,20 @@ static int testBlitClipper(HMODULE hModule)
         if (!smokeExpectPixel(dst, 32, 5, 5, 0x00445566, "Clipper rect1 left")) break;
         if (!smokeExpectPixel(dst, 32, 3, 3, 0x00445566, "Clipper middle")) break;
 
+        DDBLTFX fillFx = {};
+        fillFx.dwSize = sizeof(fillFx);
+        fillFx.dwFillColor = 0x00AABBCC;
+        if (!smokeFillSurface(dst, 32, 0x00445566)) break;
+        if (dst->Blt(NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fillFx) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00AABBCC, "Clipper fill rect0 first")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 1, 0x00AABBCC, "Clipper fill rect0 last")) break;
+        if (!smokeExpectPixel(dst, 32, 0, 2, 0x00445566, "Clipper fill rect0 below")) break;
+        if (!smokeExpectPixel(dst, 32, 2, 0, 0x00445566, "Clipper fill rect0 right")) break;
+        if (!smokeExpectPixel(dst, 32, 6, 6, 0x00AABBCC, "Clipper fill rect1 first")) break;
+        if (!smokeExpectPixel(dst, 32, 7, 7, 0x00AABBCC, "Clipper fill rect1 last")) break;
+        if (!smokeExpectPixel(dst, 32, 5, 5, 0x00445566, "Clipper fill rect1 left")) break;
+        if (!smokeExpectPixel(dst, 32, 3, 3, 0x00445566, "Clipper fill middle")) break;
+
         if (dst->SetClipper(NULL) != DD_OK) break;
         if (clipper->Release() != 0) break;
         clipper = NULL;
@@ -4742,6 +4756,93 @@ static int testBlitClipper(HMODULE hModule)
     if (dst != NULL) dst->Release();
     if (src != NULL) src->Release();
     if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testEmptyClipper(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeEmptyClipperWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    IDirectDrawClipper* clipper = NULL;
+    HWND hChild = NULL;
+    int exitCode = 1;
+
+    auto colorFill = [](IDirectDrawSurface7* surface, RECT* rect, DWORD color) -> HRESULT
+    {
+        DDBLTFX fx = {};
+        fx.dwSize = sizeof(fx);
+        fx.dwFillColor = color;
+        return surface->Blt(rect, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx);
+    };
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        ShowWindow(hWnd, SW_SHOWNA);
+        // A visible child window covers the whole client area, so the clipper region is empty.
+        hChild = CreateWindowExA(0, "STATIC", NULL, WS_CHILD | WS_VISIBLE,
+            0, 0, 128, 128, hWnd, NULL, hInstance, NULL);
+        if (hChild == NULL) break;
+
+        src = smokeCreateSurface(dd7, 8, 8, 32);
+        dst = smokeCreateSurface(dd7, 8, 8, 32);
+        if (src == NULL || dst == NULL) break;
+        if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL) break;
+        if (clipper->SetHWnd(0, hWnd) != DD_OK) break;
+        if (dst->SetClipper(clipper) != DD_OK) break;
+
+        if (!smokeFillSurface(src, 32, 0x00112233)) break;
+        if (!smokeFillSurface(dst, 32, 0x00445566)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00445566, "EmptyClipper blit first")) break;
+        if (!smokeExpectPixel(dst, 32, 7, 7, 0x00445566, "EmptyClipper blit last")) break;
+        if (!smokeExpectPixel(dst, 32, 3, 3, 0x00445566, "EmptyClipper blit middle")) break;
+
+        if (colorFill(dst, NULL, 0x00AABBCC) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00445566, "EmptyClipper fill first")) break;
+        if (!smokeExpectPixel(dst, 32, 7, 7, 0x00445566, "EmptyClipper fill last")) break;
+        if (!smokeExpectPixel(dst, 32, 3, 3, 0x00445566, "EmptyClipper fill middle")) break;
+
+        if (dst->SetClipper(NULL) != DD_OK) break;
+        if (clipper->Release() != 0) break;
+        clipper = NULL;
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (clipper != NULL) clipper->Release();
+    if (dst != NULL) dst->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    if (hChild != NULL) DestroyWindow(hChild);
     DestroyWindow(hWnd);
     UnregisterClassA(windowClassName, hInstance);
     return exitCode;
@@ -5298,6 +5399,8 @@ int main(int argc, char** argv)
     if (testBlitRectClipping(hModule) != 0) { fprintf(stderr, "FAIL BlitRectClipping\n"); return 1; }
     fprintf(stderr, "BlitClipper\n"); fflush(stderr);
     if (testBlitClipper(hModule) != 0) { fprintf(stderr, "FAIL BlitClipper\n"); return 1; }
+    fprintf(stderr, "EmptyClipper\n"); fflush(stderr);
+    if (testEmptyClipper(hModule) != 0) { fprintf(stderr, "FAIL EmptyClipper\n"); return 1; }
     fprintf(stderr, "DIBSectionFailure\n"); fflush(stderr);
     if (testDIBSectionFailure(hModule) != 0) { fprintf(stderr, "FAIL DIBSectionFailure\n"); return 1; }
     fprintf(stderr, "CreateSurfaceInvalidParams\n"); fflush(stderr);

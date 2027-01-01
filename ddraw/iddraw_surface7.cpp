@@ -3086,24 +3086,56 @@ namespace
 		return False;
 	}
 
-	// Returns False only when the clipper gives a valid list that does not overlap r.
-	Bool clipListIntersectsRect(CDirectDrawClipper* clipper, const RECT& r)
+	// Holds the clipper's rectangles, or one fallback rectangle on error.
+	struct ClipRectList
 	{
-		if (clipper == NULL)
-			return True;
-		DWORD clipSize = 0;
-		if (FAILED(clipper->GetClipList(NULL, NULL, &clipSize)) || (clipSize < sizeof(RGNDATAHEADER)))
-			return True;
-		LPRGNDATA clipData = (LPRGNDATA)malloc(clipSize);
-		if (clipData == NULL)
-			return True;
-		Bool intersects = True;
-		DWORD size = clipSize;
-		if (SUCCEEDED(clipper->GetClipList(NULL, clipData, &size)))
-			intersects = clipRectsIntersectRect((const RECT*)clipData->Buffer, clipData->rdh.nCount, r);
-		free(clipData);
-		return intersects;
-	}
+		LPRGNDATA lpData;
+		RECT defaultRect;
+		const RECT* lpRects;
+		DWORD dwCount;
+
+		ClipRectList() : lpData(NULL), lpRects(NULL), dwCount(1)
+		{
+		}
+
+		~ClipRectList()
+		{
+			if (lpData != NULL)
+				std::free(lpData);
+		}
+
+		void init(CDirectDrawClipper* clipper, const RECT& fallbackRect)
+		{
+			defaultRect = fallbackRect;
+			lpRects = &defaultRect;
+			if (clipper == NULL)
+				return;
+
+			DWORD clipSize = 0;
+			if (FAILED(clipper->GetClipList(NULL, NULL, &clipSize)) || (clipSize < sizeof(RGNDATAHEADER)))
+				return;
+
+			lpData = (LPRGNDATA)std::malloc(clipSize);
+			if (lpData == NULL)
+				return;
+
+			DWORD size = clipSize;
+			if (FAILED(clipper->GetClipList(NULL, lpData, &size)))
+			{
+				std::free(lpData);
+				lpData = NULL;
+				return;
+			}
+
+			dwCount = lpData->rdh.nCount;
+			lpRects = (const RECT*)lpData->Buffer;
+		}
+
+	private:
+		ClipRectList(const ClipRectList&);
+		ClipRectList& operator=(const ClipRectList&);
+	};
+
 
 	// Expands a pixel to 0x00RRGGBB. 16-bit surfaces are R5G6B5.
 	inline DWORD pixelToRgb(DWORD value, int bpp, const PALETTEENTRY* palette)
@@ -3504,7 +3536,7 @@ Bool CDirectDrawSurface7::drawD3D9Blit(CDirectDrawSurface7* sourceSurface, IDire
 	return True;
 }
 
-Bool CDirectDrawSurface7::drawD3D9ColorFill(const RECT& rDestRect, DWORD color)
+Bool CDirectDrawSurface7::drawD3D9ColorFill(const RECT& rDestRect, DWORD color, const RECT* lpClipRects, DWORD dwClipRectCount)
 {
 	Framebuffer* const framebuffer = &m_framebuffer;
 	if (m_directDraw == NULL || framebuffer->lpRenderTarget == NULL)
@@ -3536,21 +3568,26 @@ Bool CDirectDrawSurface7::drawD3D9ColorFill(const RECT& rDestRect, DWORD color)
 	device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
 	device->SetFVF(D3D9ColorFvf);
 
-	const FLOAT left = FLOAT(r.left) - 0.5f, top = FLOAT(r.top) - 0.5f, right = FLOAT(r.right) - 0.5f, bottom = FLOAT(r.bottom) - 0.5f;
-	const D3D9ColorVertex quad[4] =
-	{
-		{left, top, 0.0f, 1.0f, color},
-		{right, top, 0.0f, 1.0f, color},
-		{right, bottom, 0.0f, 1.0f, color},
-		{left, bottom, 0.0f, 1.0f, color}
-	};
-
 	Bool result = False;
 	if (SUCCEEDED(device->BeginScene()))
 	{
-		device->DrawPrimitiveUP(D3DPT_TRIANGLEFAN, 2, quad, sizeof(D3D9ColorVertex));
-		device->EndScene();
 		result = True;
+		for (DWORD i = 0; i < dwClipRectCount; i++)
+		{
+			RECT cr;
+			if (!::IntersectRect(&cr, &lpClipRects[i], &r) || cr.left >= cr.right || cr.top >= cr.bottom)
+				continue;
+			const FLOAT left = FLOAT(cr.left) - 0.5f, top = FLOAT(cr.top) - 0.5f, right = FLOAT(cr.right) - 0.5f, bottom = FLOAT(cr.bottom) - 0.5f;
+			const D3D9ColorVertex quad[4] =
+			{
+				{left, top, 0.0f, 1.0f, color},
+				{right, top, 0.0f, 1.0f, color},
+				{right, bottom, 0.0f, 1.0f, color},
+				{left, bottom, 0.0f, 1.0f, color}
+			};
+			device->DrawPrimitiveUP(D3DPT_TRIANGLEFAN, 2, quad, sizeof(D3D9ColorVertex));
+		}
+		device->EndScene();
 	}
 	return result;
 }
@@ -4222,8 +4259,12 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		if (!::IntersectRect(&r, &r, &bounds))
 			return DD_OK;
 
+		// Clip rectangles: the clipper's region, or the destination rectangle.
+		ClipRectList clipRects;
+		clipRects.init(m_clipper, r);
+
 		// A color fill on a clipped surface must not touch a fully clipped area.
-		if (!clipListIntersectsRect(m_clipper, r))
+		if (!clipRectsIntersectRect(clipRects.lpRects, clipRects.dwCount, r))
 			return DD_OK;
 
 		if (!createD3D9Resources())
@@ -4238,7 +4279,7 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		const Bool preserveAlpha = (dstBpp == 32) ? True : False;
 		const Bool preserveIndex = (dstBpp == 8) ? True : False;
 		const Bool succeeded = uploadD3D9TextureTo(m_framebuffer.lpTexture, NULL, preserveAlpha, preserveIndex)
-			&& drawD3D9ColorFill(r, color)
+			&& drawD3D9ColorFill(r, color, clipRects.lpRects, clipRects.dwCount)
 			&& downloadD3D9Texture(preserveAlpha, preserveIndex);
 		if (!succeeded)
 			return DDERR_GENERIC;
@@ -4273,42 +4314,14 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 	const RECT dRect = lpDestRect ? *lpDestRect : bounds;
 
 	// Clip rectangles: the clipper's region, or the destination rectangle.
-	RECT defaultClip = dRect;
-	LPRGNDATA clipData = NULL;
-	DWORD clipCount = 1;
-	const RECT* clipRects = &defaultClip;
-	if (m_clipper != NULL)
-	{
-		DWORD clipSize = 0;
-		if (SUCCEEDED(m_clipper->GetClipList(NULL, NULL, &clipSize)) && (clipSize >= sizeof(RGNDATAHEADER)))
-		{
-			clipData = (LPRGNDATA)malloc(clipSize);
-			if (clipData != NULL)
-			{
-				DWORD size = clipSize;
-				if (SUCCEEDED(m_clipper->GetClipList(NULL, clipData, &size)))
-				{
-					clipCount = clipData->rdh.nCount;
-					clipRects = (const RECT*)clipData->Buffer;
-				}
-				else
-				{
-					free(clipData);
-					clipData = NULL;
-				}
-			}
-		}
-	}
+	ClipRectList clipRects;
+	clipRects.init(m_clipper, dRect);
 
 	// A fully clipped blit must not touch the surface (no texture upload/download).
 	RECT clipTarget;
 	::IntersectRect(&clipTarget, &dRect, &bounds);
-	if (!clipRectsIntersectRect(clipRects, clipCount, clipTarget))
-	{
-		if (clipData != NULL)
-			free(clipData);
+	if (!clipRectsIntersectRect(clipRects.lpRects, clipRects.dwCount, clipTarget))
 		return DD_OK;
-	}
 
 	BYTE* savedDst = NULL;
 	if (dstKey != NULL)
@@ -4316,11 +4329,7 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		const size_t savedSize = size_t(dstPitch) * size_t(dstH);
 		savedDst = (BYTE*)malloc(savedSize);
 		if (savedDst == NULL)
-		{
-			if (clipData != NULL)
-				free(clipData);
 			return DDERR_OUTOFMEMORY;
-		}
 		memcpy(savedDst, dstBase, savedSize);
 	}
 
@@ -4348,7 +4357,7 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 				: src->uploadD3D9TextureTo(sourceTexture, srcKey, preserveSrcAlpha, preserveIndex);
 		}
 		succeeded = succeeded
-			&& drawD3D9Blit(src, sourceTexture, sRect, dRect, clipRects, clipCount, srcKey != NULL)
+			&& drawD3D9Blit(src, sourceTexture, sRect, dRect, clipRects.lpRects, clipRects.dwCount, srcKey != NULL)
 			&& downloadD3D9Texture(preserveDstAlpha, preserveIndex);
 		if (succeeded)
 			m_framebuffer.bRefreshVideoMemory = False;
@@ -4375,8 +4384,6 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 
 	if (savedDst != NULL)
 		free(savedDst);
-	if (clipData != NULL)
-		free(clipData);
 
 	if (!succeeded)
 		return DDERR_GENERIC;

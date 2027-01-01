@@ -162,7 +162,7 @@ public:
 	Bool uploadD3D9TextureTo(IDirect3DTexture9* targetTexture, const LPDDCOLORKEY lpSrcColorKey, Bool bPreserveAlpha, Bool bPreserveIndex);
 	Bool downloadD3D9Texture(Bool bPreserveAlpha, Bool bPreserveIndex);
 	Bool drawD3D9Blit(CDirectDrawSurface7* sourceSurface, IDirect3DTexture9* sourceTexture, const RECT& rSrcRect, const RECT& rDestRect, const RECT* lpClipRects, DWORD dwClipRectCount, Bool bSrcKey);
-	Bool drawD3D9ColorFill(const RECT& rDestRect, DWORD color);
+	Bool drawD3D9ColorFill(const RECT& rDestRect, DWORD color, const RECT* lpClipRects, DWORD dwClipRectCount);
 	Bool presentD3D9();
 #endif // DDRAW_DIRECT3D
 
