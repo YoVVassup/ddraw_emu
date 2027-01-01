@@ -22,6 +22,69 @@
 
 DDrawImplementPointerTables(LPDIRECTDRAWSURFACE7, CDirectDrawSurface7, 128);
 
+namespace
+{
+	// Holds the clipper's rectangles, or one fallback rectangle on error.
+	struct ClipRectList
+	{
+		LPRGNDATA lpData;
+		RECT defaultRect;
+		RECT* lpRects;
+		DWORD dwCount;
+
+		ClipRectList() : lpData(NULL), lpRects(NULL), dwCount(1)
+		{
+		}
+
+		~ClipRectList()
+		{
+			if (lpData != NULL)
+				std::free(lpData);
+		}
+
+		// An empty list skips drawing. Other failures use the fallback
+		// rectangle (fail-open), like the GL path.
+		void init(CDirectDrawClipper* clipper, const RECT& fallbackRect)
+		{
+			defaultRect = fallbackRect;
+			lpRects = &defaultRect;
+			if (clipper == NULL)
+				return;
+
+			DWORD clipSize = 0;
+			if (FAILED(clipper->GetClipList(NULL, NULL, &clipSize)) || (clipSize < sizeof(RGNDATAHEADER)))
+				return;
+
+			lpData = (LPRGNDATA)std::malloc(clipSize);
+			if (lpData == NULL)
+				return;
+
+			DWORD size = clipSize;
+			if (FAILED(clipper->GetClipList(NULL, lpData, &size)))
+			{
+				std::free(lpData);
+				lpData = NULL;
+				return;
+			}
+
+			const DWORD dwMaxRects = (clipSize - sizeof(RGNDATAHEADER)) / sizeof(RECT);
+			if (lpData->rdh.nCount > dwMaxRects)
+			{
+				std::free(lpData);
+				lpData = NULL;
+				return;
+			}
+
+			dwCount = lpData->rdh.nCount;
+			lpRects = (RECT*)lpData->Buffer;
+		}
+
+	private:
+		ClipRectList(const ClipRectList&);
+		ClipRectList& operator=(const ClipRectList&);
+	};
+}
+
 #if !DDRAW_PROXY
 static volatile LONG g_failDIBSection = 0;
 
@@ -3086,66 +3149,6 @@ namespace
 		return False;
 	}
 
-	// Holds the clipper's rectangles, or one fallback rectangle on error.
-	struct ClipRectList
-	{
-		LPRGNDATA lpData;
-		RECT defaultRect;
-		const RECT* lpRects;
-		DWORD dwCount;
-
-		ClipRectList() : lpData(NULL), lpRects(NULL), dwCount(1)
-		{
-		}
-
-		~ClipRectList()
-		{
-			if (lpData != NULL)
-				std::free(lpData);
-		}
-
-		// An empty list skips drawing. Other failures use the fallback
-		// rectangle (fail-open), like the GL path.
-		void init(CDirectDrawClipper* clipper, const RECT& fallbackRect)
-		{
-			defaultRect = fallbackRect;
-			lpRects = &defaultRect;
-			if (clipper == NULL)
-				return;
-
-			DWORD clipSize = 0;
-			if (FAILED(clipper->GetClipList(NULL, NULL, &clipSize)) || (clipSize < sizeof(RGNDATAHEADER)))
-				return;
-
-			lpData = (LPRGNDATA)std::malloc(clipSize);
-			if (lpData == NULL)
-				return;
-
-			DWORD size = clipSize;
-			if (FAILED(clipper->GetClipList(NULL, lpData, &size)))
-			{
-				std::free(lpData);
-				lpData = NULL;
-				return;
-			}
-
-			const DWORD dwMaxRects = (clipSize - sizeof(RGNDATAHEADER)) / sizeof(RECT);
-			if (lpData->rdh.nCount > dwMaxRects)
-			{
-				std::free(lpData);
-				lpData = NULL;
-				return;
-			}
-
-			dwCount = lpData->rdh.nCount;
-			lpRects = (const RECT*)lpData->Buffer;
-		}
-
-	private:
-		ClipRectList(const ClipRectList&);
-		ClipRectList& operator=(const ClipRectList&);
-	};
-
 
 	// Expands a pixel to 0x00RRGGBB. 16-bit surfaces are R5G6B5.
 	inline DWORD pixelToRgb(DWORD value, int bpp, const PALETTEENTRY* palette)
@@ -3809,32 +3812,10 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 	// Build the list of destination rectangles clipped by the surface clipper (if any).
 	const RECT rSurfaceBounds = {0, 0, LONG(targetWidth), LONG(targetHeight)};
 	RECT rFallbackClipRect = rDestRect;
-	LPRGNDATA lpClipListData = NULL;
-	DWORD dwClipRectCount = 1;
-	RECT* lpClipRects = &rFallbackClipRect;
-
-	if (m_clipper != NULL)
-	{
-		DWORD dwClipListSize = 0;
-		if (SUCCEEDED(m_clipper->GetClipList(NULL, NULL, &dwClipListSize)) && (dwClipListSize >= sizeof(RGNDATAHEADER)))
-		{
-			lpClipListData = static_cast<LPRGNDATA>(std::malloc(dwClipListSize));
-			if (lpClipListData != NULL)
-			{
-				DWORD dwSize = dwClipListSize;
-				if (SUCCEEDED(m_clipper->GetClipList(NULL, lpClipListData, &dwSize)))
-				{
-					dwClipRectCount = lpClipListData->rdh.nCount;
-					lpClipRects = reinterpret_cast<RECT*>(lpClipListData->Buffer);
-				}
-				else
-				{
-					std::free(lpClipListData);
-					lpClipListData = NULL;
-				}
-			}
-		}
-	}
+	ClipRectList clipRects;
+	clipRects.init(m_clipper, rFallbackClipRect);
+	DWORD dwClipRectCount = clipRects.dwCount;
+	RECT* lpClipRects = clipRects.lpRects;
 
 	INT clipOffsetX = 0;
 	INT clipOffsetY = 0;
@@ -4228,9 +4209,6 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		targetFramebuffer->bRefreshSystemMemory = True;	
 		AtomicInc(&m_dwUniquenessValue);
 	}
-
-	if (lpClipListData != NULL)
-		std::free(lpClipListData);
 
 	glPopAttrib(); DDrawGLCheckError();
 
