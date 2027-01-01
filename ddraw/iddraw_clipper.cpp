@@ -12,10 +12,16 @@ DDrawImplementPointerTables(LPDIRECTDRAWCLIPPER, CDirectDrawClipper, 128);
 
 #if !DDRAW_PROXY
 static volatile LONG g_failGetClipList = 0;
+static volatile LONG g_badClipListCount = 0;
 
 extern "C" void STDCALL DDrawEmuTestSetFailGetClipList(BOOL enable)
 {
 	g_failGetClipList = enable ? 1 : 0;
+}
+
+extern "C" void STDCALL DDrawEmuTestSetBadClipListCount(BOOL enable)
+{
+	g_badClipListCount = enable ? 1 : 0;
 }
 #endif // !DDRAW_PROXY
 
@@ -268,6 +274,9 @@ HRESULT STDCALL CDirectDrawClipper::GetClipList(LPRECT lpRect, LPRGNDATA lpClipL
 
 	if (hRgn != NULL)
 		::DeleteObject(hRgn);
+
+	if (SUCCEEDED(hResult) && lpClipList != NULL && g_badClipListCount)
+		lpClipList->rdh.nCount = 0xFFFFFFFFu;
 
 #endif // DDRAW_PROXY
 

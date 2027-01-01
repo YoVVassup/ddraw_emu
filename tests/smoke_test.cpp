@@ -4765,6 +4765,19 @@ static int testBlitClipper(HMODULE hModule)
         if (!smokeExpectPixel(dst, 32, 5, 5, 0x00445566, "Clipper out-of-bounds fill rect1 outside")) break;
         if (!smokeExpectPixel(dst, 32, 3, 3, 0x00445566, "Clipper out-of-bounds fill middle")) break;
 
+        // Blt with a source offset and clip rectangles outside the surface.
+        if (!smokeFillSurface(src, 32, 0x00112233)) break;
+        if (!smokeWritePixel(src, 2, 2, 32, 0x0099AABB)) break;
+        if (!smokeFillSurface(dst, 32, 0x00445566)) break;
+        RECT srcRect = { 2, 2, 6, 6 };
+        RECT dstRect = { 0, 0, 4, 4 };
+        if (dst->Blt(&dstRect, src, &srcRect, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x0099AABB, "Clipper out-of-bounds blit src offset first")) break;
+        if (!smokeExpectPixel(dst, 32, 0, 1, 0x00112233, "Clipper out-of-bounds blit src offset second")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 0, 0x00112233, "Clipper out-of-bounds blit src offset third")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 1, 0x00112233, "Clipper out-of-bounds blit src offset last")) break;
+        if (!smokeExpectPixel(dst, 32, 2, 2, 0x00445566, "Clipper out-of-bounds blit outside")) break;
+
         if (dst->SetClipper(NULL) != DD_OK) break;
         if (clipper->Release() != 0) break;
         clipper = NULL;
@@ -4870,10 +4883,12 @@ static int testClipListFallback(HMODULE hModule)
 {
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
-    typedef void (WINAPI *SetFailGetClipListProc)(BOOL);
-    SetFailGetClipListProc setFailGetClipList = reinterpret_cast<SetFailGetClipListProc>(
+    typedef void (WINAPI *SetClipListHookProc)(BOOL);
+    SetClipListHookProc setFailGetClipList = reinterpret_cast<SetClipListHookProc>(
         GetProcAddress(hModule, "DDrawEmuTestSetFailGetClipList"));
-    if (createEx == NULL || setFailGetClipList == NULL) return 1;
+    SetClipListHookProc setBadClipListCount = reinterpret_cast<SetClipListHookProc>(
+        GetProcAddress(hModule, "DDrawEmuTestSetBadClipListCount"));
+    if (createEx == NULL || setFailGetClipList == NULL || setBadClipListCount == NULL) return 1;
 
     const char* const windowClassName = "DxEmuSmokeClipListFallbackWindow";
     HINSTANCE hInstance = GetModuleHandleA(NULL);
@@ -4922,18 +4937,25 @@ static int testClipListFallback(HMODULE hModule)
         if (!smokeExpectPixel(dst, 32, 7, 7, 0x00445566, "EmptyClipList fill last")) break;
         if (!smokeExpectPixel(dst, 32, 3, 3, 0x00445566, "EmptyClipList fill middle")) break;
 
-        // Size 0 and a GetClipList error both use the destination fallback.
+        // Size 0, a GetClipList error, and an oversized nCount all use the
+        // destination fallback.
         RECT destRect = { 1, 1, 4, 4 };
         RECT fillRect = { 2, 2, 5, 5 };
         bool fallbackOk = true;
-        for (int mode = 0; mode < 2 && fallbackOk; mode++)
+        for (int mode = 0; mode < 3 && fallbackOk; mode++)
         {
-            const char* const name = (mode == 0) ? "NoClipList" : "FailGetClipList";
+            const char* const name = (mode == 0) ? "NoClipList"
+                : (mode == 1) ? "FailGetClipList" : "BadClipListCount";
             if (mode == 0)
             {
                 if (clipper->SetClipList(NULL, 0) != DD_OK) { fallbackOk = false; break; }
             }
-            else setFailGetClipList(TRUE);
+            else if (mode == 1) setFailGetClipList(TRUE);
+            else
+            {
+                setFailGetClipList(FALSE);
+                setBadClipListCount(TRUE);
+            }
 
             auto expect = [&](DWORD x, DWORD y, DWORD expected, const char* what)
             {
@@ -4970,6 +4992,7 @@ static int testClipListFallback(HMODULE hModule)
     } while (false);
 
     setFailGetClipList(FALSE);
+    setBadClipListCount(FALSE);
     if (clipper != NULL) clipper->Release();
     if (dst != NULL) dst->Release();
     if (src != NULL) src->Release();

@@ -11,6 +11,7 @@ EXPORTS
         DDrawEmuTestResetD3D9Device @102
         DDrawEmuTestGetD3D9PresentParams @103
         DDrawEmuTestSetFailGetClipList @104
+        DDrawEmuTestSetBadClipListCount @105
 		DirectDrawEnumerateA @12
 		DirectDrawEnumerateExA @13
 		DirectDrawEnumerateExW @14        
