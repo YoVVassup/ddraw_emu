@@ -4778,6 +4778,36 @@ static int testBlitClipper(HMODULE hModule)
         if (!smokeExpectPixel(dst, 32, 1, 1, 0x00112233, "Clipper out-of-bounds blit src offset last")) break;
         if (!smokeExpectPixel(dst, 32, 2, 2, 0x00445566, "Clipper out-of-bounds blit outside")) break;
 
+        // Blt with a source color key and a partial clipper.
+        if (!smokeFillSurface(src, 32, 0x000000FF)) break;
+        if (!smokeWritePixel(src, 0, 0, 32, 0x00FF0000)) break;
+        DDCOLORKEY srcKey = {};
+        srcKey.dwColorSpaceLowValue = 0x00FF0000;
+        srcKey.dwColorSpaceHighValue = 0x00FF0000;
+        if (src->SetColorKey(DDCKEY_SRCBLT, &srcKey) != DD_OK) break;
+        if (!smokeFillSurface(dst, 32, 0x8000FF00)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL) != DD_OK) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x8000FF00, "Partial clipper src key inside")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 0, 0x000000FF, "Partial clipper src key copy")) break;
+        if (!smokeExpectPixel(dst, 32, 7, 7, 0x000000FF, "Partial clipper src key rect1")) break;
+        if (!smokeExpectPixelExact(dst, 32, 2, 2, 0x8000FF00, "Partial clipper src key outside")) break;
+
+        // Blt with a destination color key and a partial clipper.
+        if (!smokeFillSurface(src, 32, 0x000000FF)) break;
+        if (!smokeFillSurface(dst, 32, 0x8000FF00)) break;
+        if (!smokeWritePixel(dst, 0, 0, 32, 0x80FF0000)) break;
+        if (!smokeWritePixel(dst, 6, 6, 32, 0x80FF0000)) break;
+        DDCOLORKEY dstKey = {};
+        dstKey.dwColorSpaceLowValue = 0x80FF0000;
+        dstKey.dwColorSpaceHighValue = 0x80FF0000;
+        if (dst->SetColorKey(DDCKEY_DESTBLT, &dstKey) != DD_OK) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYDEST, NULL) != DD_OK) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x80FF0000, "Partial clipper dest key inside0")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 0, 0x000000FF, "Partial clipper dest key copy0")) break;
+        if (!smokeExpectPixelExact(dst, 32, 6, 6, 0x80FF0000, "Partial clipper dest key inside1")) break;
+        if (!smokeExpectPixel(dst, 32, 7, 7, 0x000000FF, "Partial clipper dest key copy1")) break;
+        if (!smokeExpectPixelExact(dst, 32, 2, 2, 0x8000FF00, "Partial clipper dest key outside")) break;
+
         if (dst->SetClipper(NULL) != DD_OK) break;
         if (clipper->Release() != 0) break;
         clipper = NULL;
