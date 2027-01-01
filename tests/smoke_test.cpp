@@ -5042,6 +5042,98 @@ static int testEmptyClipper(HMODULE hModule)
     return exitCode;
 }
 
+static int testClipperFuzz(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeClipperFuzzWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    IDirectDrawClipper* clipper = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        src = smokeCreateSurface(dd7, 8, 8, 32);
+        dst = smokeCreateSurface(dd7, 8, 8, 32);
+        if (src == NULL || dst == NULL) break;
+        if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL) break;
+        if (dst->SetClipper(clipper) != DD_OK) break;
+
+        struct { RGNDATAHEADER h; RECT r[8]; } data;
+        unsigned rng = 0x12345678u;
+        auto next = [&rng]() { rng = rng * 1664525u + 1013904223u; return rng; };
+
+        for (int iteration = 0; iteration < 64; iteration++)
+        {
+            memset(&data, 0, sizeof(data));
+            data.h.dwSize = sizeof(RGNDATAHEADER);
+            data.h.iType = RDH_RECTANGLES;
+            DWORD count = next() % 9;
+            data.h.nCount = count;
+            data.h.nRgnSize = count * sizeof(RECT);
+            data.h.rcBound.left = 0; data.h.rcBound.top = 0;
+            data.h.rcBound.right = 8; data.h.rcBound.bottom = 8;
+            for (DWORD i = 0; i < count; i++)
+            {
+                data.r[i].left = (LONG)(next() % 16) - 4;
+                data.r[i].top = (LONG)(next() % 16) - 4;
+                data.r[i].right = data.r[i].left + (LONG)(next() % 9);
+                data.r[i].bottom = data.r[i].top + (LONG)(next() % 9);
+            }
+            clipper->SetClipList(reinterpret_cast<LPRGNDATA>(&data), 0);
+
+            if (!smokeFillSurface(src, 32, 0x00112233)) break;
+            if (!smokeFillSurface(dst, 32, 0x00445566)) break;
+            dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL);
+
+            DDBLTFX fillFx = {};
+            fillFx.dwSize = sizeof(fillFx);
+            fillFx.dwFillColor = 0x00AABBCC;
+            if (!smokeFillSurface(dst, 32, 0x00445566)) break;
+            dst->Blt(NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fillFx);
+        }
+
+        if (dst->SetClipper(NULL) != DD_OK) break;
+        if (clipper->Release() != 0) break;
+        clipper = NULL;
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (clipper != NULL) clipper->Release();
+    if (dst != NULL) dst->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
 static int testClipListFallback(HMODULE hModule)
 {
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
@@ -5720,6 +5812,8 @@ int main(int argc, char** argv)
     if (testWindowClipperPrimary(hModule) != 0) { fprintf(stderr, "FAIL WindowClipperPrimary\n"); return 1; }
     fprintf(stderr, "EmptyClipper\n"); fflush(stderr);
     if (testEmptyClipper(hModule) != 0) { fprintf(stderr, "FAIL EmptyClipper\n"); return 1; }
+    fprintf(stderr, "ClipperFuzz\n"); fflush(stderr);
+    if (testClipperFuzz(hModule) != 0) { fprintf(stderr, "FAIL ClipperFuzz\n"); return 1; }
     fprintf(stderr, "ClipListFallback\n"); fflush(stderr);
     if (testClipListFallback(hModule) != 0) { fprintf(stderr, "FAIL ClipListFallback\n"); return 1; }
     fprintf(stderr, "DIBSectionFailure\n"); fflush(stderr);
