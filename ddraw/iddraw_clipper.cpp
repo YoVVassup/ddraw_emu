@@ -105,6 +105,20 @@ ULONG STDCALL CDirectDrawClipper::Release(Void)
 	DDrawMethodEpilog(lResult);
 }
 
+static void subtractWindowFromRegion(HRGN hRgn, HWND hWnd)
+{
+	RECT rcWindow = {0};
+	if (!::GetWindowRect(hWnd, &rcWindow))
+		return;
+
+	HRGN hWindowRgn = ::CreateRectRgn(rcWindow.left, rcWindow.top, rcWindow.right, rcWindow.bottom);
+	if (hWindowRgn != NULL)
+	{
+		::CombineRgn(hRgn, hRgn, hWindowRgn, RGN_DIFF);
+		::DeleteObject(hWindowRgn);
+	}
+}
+
 HRESULT STDCALL CDirectDrawClipper::GetClipList(LPRECT lpRect, LPRGNDATA lpClipList, LPDWORD lpdwSize)
 {
 	DDrawMethodProlog(lpRect, lpClipList, lpdwSize);
@@ -116,47 +130,43 @@ HRESULT STDCALL CDirectDrawClipper::GetClipList(LPRECT lpRect, LPRGNDATA lpClipL
 #if DDRAW_PROXY
 	hResult = DDrawCallMethod(GetClipList)(lpRect, lpClipList, lpdwSize);
 #else
-	// Precompute the required size for the hWnd case (region data).
-	DWORD dwHWndSize = 0;
-	HRGN hRgnPre = NULL;
-	if (m_lpClipList == NULL && m_hWnd != NULL)
+	DWORD dwRequiredSize = 0;
+	HRGN hRgn = NULL;
+
+	if (m_lpClipList != NULL)
 	{
-		RECT rcWindow;
-		::GetClientRect(m_hWnd, &rcWindow);
-		POINT ptOrigin = {0, 0};
-		::ClientToScreen(m_hWnd, &ptOrigin);
-		RECT rcScreen = rcWindow;
-		::OffsetRect(&rcScreen, ptOrigin.x, ptOrigin.y);
+		dwRequiredSize = m_dwClipListSize;
+	}
+	else if (m_hWnd != NULL)
+	{
+		// DirectDraw clips blits to a window clipper by the client area of the window
+		// (in screen coordinates), excluding visible child windows.
+		RECT rcClient = {0};
+		::GetClientRect(m_hWnd, &rcClient);
+		POINT ptClient = {0, 0};
+		::ClientToScreen(m_hWnd, &ptClient);
+		::OffsetRect(&rcClient, ptClient.x, ptClient.y);
+		hRgn = ::CreateRectRgn(rcClient.left, rcClient.top, rcClient.right, rcClient.bottom);
 
-		hRgnPre = ::CreateRectRgn(rcScreen.left, rcScreen.top, rcScreen.right, rcScreen.bottom);
-
-		HWND hChild = ::GetWindow(m_hWnd, GW_CHILD);
-		while (hChild != NULL)
+		if (hRgn != NULL)
 		{
-			if (::IsWindowVisible(hChild))
+			HWND hChild = ::GetWindow(m_hWnd, GW_CHILD);
+			while (hChild != NULL)
 			{
-				RECT rcChild;
-				::GetWindowRect(hChild, &rcChild);
-				RECT rcIntersect;
-				if (::IntersectRect(&rcIntersect, &rcChild, &rcScreen))
-				{
-					HRGN hChildRgn = ::CreateRectRgn(rcIntersect.left, rcIntersect.top,
-						rcIntersect.right, rcIntersect.bottom);
-					::CombineRgn(hRgnPre, hRgnPre, hChildRgn, RGN_DIFF);
-					::DeleteObject(hChildRgn);
-				}
+				if (::IsWindowVisible(hChild))
+					subtractWindowFromRegion(hRgn, hChild);
+				hChild = ::GetWindow(hChild, GW_HWNDNEXT);
 			}
-			hChild = ::GetWindow(hChild, GW_HWNDNEXT);
 		}
 
-		dwHWndSize = ::GetRegionData(hRgnPre, 0, NULL);
+		// An empty region is returned as a clip list with a single empty rectangle:
+		// DirectDraw does not accept a clip list with 0 rectangles, and the empty
+		// rectangle clips away the whole blit. The buffer must hold the header and
+		// one rectangle (sizeof(RGNDATA) is smaller).
+		dwRequiredSize = (hRgn != NULL) ? ::GetRegionData(hRgn, 0, NULL) : 0;
+		if (dwRequiredSize < (sizeof(RGNDATAHEADER) + sizeof(RECT)))
+			dwRequiredSize = sizeof(RGNDATAHEADER) + sizeof(RECT);
 	}
-
-	DWORD dwRequiredSize = 0;
-	if (m_lpClipList != NULL)
-		dwRequiredSize = m_dwClipListSize;
-	else if (m_hWnd != NULL)
-		dwRequiredSize = dwHWndSize;
 
 	if (lpdwSize == NULL)
 	{
@@ -165,13 +175,11 @@ HRESULT STDCALL CDirectDrawClipper::GetClipList(LPRECT lpRect, LPRGNDATA lpClipL
 	else if (lpClipList == NULL)
 	{
 		*lpdwSize = dwRequiredSize;
-		if (hRgnPre != NULL) ::DeleteObject(hRgnPre);
 		hResult = DD_OK;
 	}
 	else if (*lpdwSize < dwRequiredSize)
 	{
 		*lpdwSize = dwRequiredSize;
-		if (hRgnPre != NULL) ::DeleteObject(hRgnPre);
 		hResult = DDERR_INVALIDPARAMS;
 	}
 	else
@@ -182,20 +190,18 @@ HRESULT STDCALL CDirectDrawClipper::GetClipList(LPRECT lpRect, LPRGNDATA lpClipL
 		}
 		else if (m_hWnd != NULL)
 		{
-			if (hRgnPre != NULL && dwHWndSize > 0 && dwHWndSize <= *lpdwSize)
-				::GetRegionData(hRgnPre, dwHWndSize, lpClipList);
-			else if (dwHWndSize == 0)
+			std::memset(lpClipList, 0, dwRequiredSize);
+			if (hRgn != NULL)
+				::GetRegionData(hRgn, dwRequiredSize, lpClipList);
+			if (lpClipList->rdh.nCount == 0)
 			{
 				lpClipList->rdh.dwSize = sizeof(RGNDATAHEADER);
 				lpClipList->rdh.iType = RDH_RECTANGLES;
-				lpClipList->rdh.nCount = 0;
+				lpClipList->rdh.nCount = 1;
 				lpClipList->rdh.nRgnSize = 0;
 				::SetRectEmpty(&lpClipList->rdh.rcBound);
-			}
-			else
-			{
-				*lpdwSize = dwHWndSize;
-				hResult = DDERR_INVALIDPARAMS;
+				RECT* pRects = reinterpret_cast<RECT*>(lpClipList->Buffer);
+				::SetRectEmpty(&pRects[0]);
 			}
 		}
 		else
@@ -206,8 +212,6 @@ HRESULT STDCALL CDirectDrawClipper::GetClipList(LPRECT lpRect, LPRGNDATA lpClipL
 			lpClipList->rdh.nRgnSize = 0;
 			::SetRectEmpty(&lpClipList->rdh.rcBound);
 		}
-
-		if (hRgnPre != NULL) ::DeleteObject(hRgnPre);
 
 		// Intersect with lpRect if provided.
 		if (lpRect != NULL && lpClipList->rdh.nCount > 0)
@@ -229,16 +233,23 @@ HRESULT STDCALL CDirectDrawClipper::GetClipList(LPRECT lpRect, LPRGNDATA lpClipL
 				lpClipList->rdh.rcBound = rcBound;
 			}
 			else
+			{
 				::SetRectEmpty(&lpClipList->rdh.rcBound);
+				if ((m_lpClipList == NULL) && (m_hWnd != NULL))
+				{
+					::SetRectEmpty(&pRects[0]);
+					lpClipList->rdh.nCount = 1;
+				}
+			}
 		}
 
 		m_bChanged = FALSE;
-		if (hResult != DDERR_INVALIDPARAMS)
-		{
-			*lpdwSize = dwRequiredSize;
-			hResult = DD_OK;
-		}
+		*lpdwSize = dwRequiredSize;
+		hResult = DD_OK;
 	}
+
+	if (hRgn != NULL)
+		::DeleteObject(hRgn);
 
 #endif // DDRAW_PROXY
 

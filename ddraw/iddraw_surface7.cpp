@@ -38,6 +38,19 @@ extern "C" void STDCALL DDrawEmuTestDetachSurfacePixels(LPDIRECTDRAWSURFACE7 lpS
 }
 #endif // !DDRAW_PROXY
 
+static void logSurfaceInfo(const char* label, CDirectDrawSurface7* surface)
+{
+#if DDRAW_PROXY
+	(void)label;
+	(void)surface;
+#else
+	if ((surface == NULL) || !DxEmu::isDebugEnabled()) return;
+	DxEmu::debugLog("DirectDraw", "\t%s[%s; this=0x%p; %ux%u; %u bpp; raw=0x%p]",
+		label, surface->getInstanceName(), static_cast<void*>(surface),
+		surface->getWidth(), surface->getHeight(), surface->getBpp(), surface->getPixels());
+#endif
+}
+
 #if DDRAW_PROXY
 CDirectDrawSurface7::CDirectDrawSurface7(LPDIRECTDRAWSURFACE7 lpDDSurface, CDDrawBaseClass* parentObject)
 #else
@@ -792,10 +805,11 @@ HRESULT STDCALL CDirectDrawSurface7::Blt(LPRECT lpDestRect, LPDIRECTDRAWSURFACE7
 {
 	DDrawMethodProlog(lpDestRect, lpDDSrcSurface, lpSrcRect, dwFlags, lpDDBltFx);
 
+	logSurfaceInfo("dest", this);
 	DDrawDebugLogObject(lpDestRect);
 	DDrawDebugLogObject(lpDDSrcSurface);
 	DDrawDebugLogObject(lpSrcRect);
-	DDrawDebugLogFlags(SurfaceBlit, dwFlags);
+	DDrawDebugLogFlags(FlagsSurfaceBlit, dwFlags);
 	DDrawDebugLogObject(lpDDBltFx);
 
 	HRESULT hResult;
@@ -808,7 +822,9 @@ HRESULT STDCALL CDirectDrawSurface7::Blt(LPRECT lpDestRect, LPDIRECTDRAWSURFACE7
 
 	acquireAccess();
 
+
 	renderSurface(lpDestRect, lpDDSrcSurface, lpSrcRect, dwFlags, lpDDBltFx);
+
 
 	releaseAccess();
 
@@ -843,9 +859,10 @@ HRESULT STDCALL CDirectDrawSurface7::BltFast(DWORD dwX, DWORD dwY, LPDIRECTDRAWS
 {
 	DDrawMethodProlog(dwX, dwY, lpDDSrcSurface, lpSrcRect, dwFlags);
 	
+	logSurfaceInfo("dest", this);
 	DDrawDebugLogObject(lpDDSrcSurface);
 	DDrawDebugLogObject(lpSrcRect);
-	DDrawDebugLogFlags(SurfaceBlitFast, dwFlags);
+	DDrawDebugLogFlags(FlagsSurfaceBlitFast, dwFlags);
 
 	HRESULT hResult;
 
@@ -857,8 +874,6 @@ HRESULT STDCALL CDirectDrawSurface7::BltFast(DWORD dwX, DWORD dwY, LPDIRECTDRAWS
 
 	if (lpDDSrcSurface != NULL)
 	{
-		acquireAccess();
-
 		if (m_clipper == NULL)
 		{
 			DWORD dwBltFlags = 0;
@@ -891,12 +906,8 @@ HRESULT STDCALL CDirectDrawSurface7::BltFast(DWORD dwX, DWORD dwY, LPDIRECTDRAWS
 
 			RECT rDestRect = {dwX, dwY, dwX + dwWidth, dwY + dwHeight};
 
-			renderSurface(&rDestRect, lpDDSrcSurface, lpSrcRect, dwBltFlags, NULL);
-
-			hResult = DD_OK;
+			hResult = Blt(&rDestRect, lpDDSrcSurface, lpSrcRect, dwBltFlags, NULL);
 		} else hResult = DDERR_UNSUPPORTED;
-		
-		releaseAccess();
 
 		if (hResult == DD_OK)
 			renderFrameIfPrimary();
@@ -988,8 +999,9 @@ HRESULT STDCALL CDirectDrawSurface7::Flip(LPDIRECTDRAWSURFACE7 lpDDSurfaceTarget
 {
 	DDrawMethodProlog(lpDDSurfaceTargetOverride, dwFlags);
 	
+	logSurfaceInfo("this", this);
 	DDrawDebugLogObject(lpDDSurfaceTargetOverride);
-	DDrawDebugLogFlags(SurfaceFlip, dwFlags);
+	DDrawDebugLogFlags(FlagsSurfaceFlip, dwFlags);
 
 	HRESULT hResult;
 
@@ -1222,7 +1234,7 @@ HRESULT STDCALL CDirectDrawSurface7::GetColorKey(DWORD dwFlags, LPDDCOLORKEY lpD
 {
 	DDrawMethodProlog(dwFlags, lpDDColorKey);
 
-	DDrawDebugLogFlags(ColorKey, dwFlags);
+	DDrawDebugLogFlags(FlagsColorKey, dwFlags);
 
 	HRESULT hResult;
 
@@ -1375,7 +1387,6 @@ HRESULT STDCALL CDirectDrawSurface7::GetPixelFormat(LPDDPIXELFORMAT lpDDPixelFor
 
 HRESULT STDCALL CDirectDrawSurface7::GetSurfaceDesc(LPDDSURFACEDESC2 lpDDSurfaceDesc2)
 {
-	DDrawDebugLog("GetSurfaceDesc called");
 	DDrawMethodProlog(lpDDSurfaceDesc2);
 	DDrawPrepareSurfaceDesc2(lpDDSurfaceDesc2);
 
@@ -1391,6 +1402,11 @@ HRESULT STDCALL CDirectDrawSurface7::GetSurfaceDesc(LPDDSURFACEDESC2 lpDDSurface
 		acquireAccess();
 
 		*lpDDSurfaceDesc2 = m_ddSurfaceDesc2;
+		// Real DirectDraw never exposes the pixel pointer through GetSurfaceDesc,
+		// even while the surface is locked (see Wine ddraw test_surface_desc_lock).
+		lpDDSurfaceDesc2->lpSurface = NULL;
+
+		DDrawDebugLogObject(lpDDSurfaceDesc2);
 
 		releaseAccess();
 
@@ -1441,9 +1457,6 @@ HRESULT STDCALL CDirectDrawSurface7::Initialize(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 
 HRESULT STDCALL CDirectDrawSurface7::IsLost(Void)
 {
-	DDrawDebugLog("IsLost called");
-	DDrawMethodProlog(0);
-	
 	HRESULT hResult;
 
 #if DDRAW_PROXY
@@ -1452,7 +1465,11 @@ HRESULT STDCALL CDirectDrawSurface7::IsLost(Void)
 	hResult = DD_OK;
 #endif // DDRAW_PROXY
 
-	DDrawMethodEpilog(hResult);
+	// Polled constantly by games: log only failures.
+	if ((hResult != DD_OK) && DxEmu::isDebugEnabled())
+		DxEmu::debugLog("DirectDraw", "IsLost returned 0x%.8X", static_cast<unsigned>(hResult));
+
+	return hResult;
 }
 
 HRESULT STDCALL CDirectDrawSurface7::Lock(LPRECT lpDestRect, LPDDSURFACEDESC2 lpDDSurfaceDesc2, DWORD dwFlags, HANDLE hEvent)
@@ -1461,9 +1478,10 @@ HRESULT STDCALL CDirectDrawSurface7::Lock(LPRECT lpDestRect, LPDDSURFACEDESC2 lp
 	DDrawMethodProlog(lpDestRect, lpDDSurfaceDesc2, dwFlags, hEvent);
 	DDrawPrepareSurfaceDesc2(lpDDSurfaceDesc2);
 
+	logSurfaceInfo("this", this);
 	DDrawDebugLogObject(lpDestRect);
 	DDrawDebugLogObject(lpDDSurfaceDesc2);
-	DDrawDebugLogFlags(SurfaceLock, dwFlags);
+	DDrawDebugLogFlags(FlagsSurfaceLock, dwFlags);
 
 	HRESULT hResult;
 
@@ -1487,6 +1505,8 @@ HRESULT STDCALL CDirectDrawSurface7::Lock(LPRECT lpDestRect, LPDDSURFACEDESC2 lp
 
 			*lpDDSurfaceDesc2 = m_ddSurfaceDesc2;
 			lpDDSurfaceDesc2->lpSurface = lockSurfaceRegion(lpDestRect, dwFlags);
+			DDrawDebugLog("\tLock result[lpSurface=0x%p; lPitch=%u; dwFlags=0x%.8X]",
+				lpDDSurfaceDesc2->lpSurface, lpDDSurfaceDesc2->lPitch, lpDDSurfaceDesc2->dwFlags);
 			if (lpDDSurfaceDesc2->lpSurface != NULL)
 			{
 				hResult = DD_OK;
@@ -1601,7 +1621,7 @@ HRESULT STDCALL CDirectDrawSurface7::SetColorKey(DWORD dwFlags, LPDDCOLORKEY lpD
 {
 	DDrawMethodProlog(dwFlags, lpDDColorKey);
 
-	DDrawDebugLogFlags(ColorKey, dwFlags);
+	DDrawDebugLogFlags(FlagsColorKey, dwFlags);
 	DDrawDebugLogObject(lpDDColorKey);
 	
 	HRESULT hResult;
@@ -1684,6 +1704,7 @@ HRESULT STDCALL CDirectDrawSurface7::Unlock(LPRECT lpRect)
 {
 	DDrawMethodProlog(lpRect);
 	
+	logSurfaceInfo("this", this);
 	if ((m_parentObject != NULL) && (m_parentObject->hasSurfaceLockRect()))
 		DDrawDebugLogObject(lpRect);
 	else DDrawDebugLog("lpRect[Pointer = 0x%p]", lpRect);
@@ -2921,6 +2942,7 @@ LPVOID CDirectDrawSurface7::lockSurfaceRegion(const LPRECT lpRect, DWORD dwFlags
 #endif // DDRAW_OPENGL
 }
 
+
 BOOL CDirectDrawSurface7::unlockSurfaceRegion(const LPRECT lpRect)
 {
 #if DDRAW_OPENGL
@@ -3051,6 +3073,36 @@ namespace
 			case 24: p[0] = (BYTE)value; p[1] = (BYTE)(value >> 8); p[2] = (BYTE)(value >> 16); break;
 			default: *(DWORD*)p = value; break;
 		}
+	}
+
+	Bool clipRectsIntersectRect(const RECT* rects, DWORD count, const RECT& r)
+	{
+		for (DWORD i = 0; i < count; i++)
+		{
+			RECT clipped;
+			if (::IntersectRect(&clipped, &rects[i], &r))
+				return True;
+		}
+		return False;
+	}
+
+	// Returns False only when the clipper gives a valid list that does not overlap r.
+	Bool clipListIntersectsRect(CDirectDrawClipper* clipper, const RECT& r)
+	{
+		if (clipper == NULL)
+			return True;
+		DWORD clipSize = 0;
+		if (FAILED(clipper->GetClipList(NULL, NULL, &clipSize)) || (clipSize < sizeof(RGNDATAHEADER)))
+			return True;
+		LPRGNDATA clipData = (LPRGNDATA)malloc(clipSize);
+		if (clipData == NULL)
+			return True;
+		Bool intersects = True;
+		DWORD size = clipSize;
+		if (SUCCEEDED(clipper->GetClipList(NULL, clipData, &size)))
+			intersects = clipRectsIntersectRect((const RECT*)clipData->Buffer, clipData->rdh.nCount, r);
+		free(clipData);
+		return intersects;
 	}
 
 	// Expands a pixel to 0x00RRGGBB. 16-bit surfaces are R5G6B5.
@@ -3280,7 +3332,36 @@ Bool CDirectDrawSurface7::uploadD3D9TextureTo(IDirect3DTexture9* targetTexture, 
 			else
 			{
 				const DWORD alpha = preserveAlpha ? (value & 0xFF000000u) : 0xFF000000u;
-				dstRow[x] = alpha | pixelToRgb(value, bpp, palette);
+				DWORD rgb;
+				if (bpp == 16)
+				{
+					// Format-aware conversion for 16-bit surfaces.
+					if (m_ddSurfaceDesc2.ddpfPixelFormat.dwGBitMask == 0x07E0u)
+					{
+						const DWORD r5 = (value >> 11) & 0x1F;
+						const DWORD g6 = (value >> 5) & 0x3F;
+						const DWORD b5 = value & 0x1F;
+						const DWORD r = (r5 << 3) | (r5 >> 2);
+						const DWORD g = (g6 << 2) | (g6 >> 4);
+						const DWORD b = (b5 << 3) | (b5 >> 2);
+						rgb = (r << 16) | (g << 8) | b;
+					}
+					else
+					{
+						const DWORD r5 = (value >> 10) & 0x1F;
+						const DWORD g5 = (value >> 5) & 0x1F;
+						const DWORD b5 = value & 0x1F;
+						const DWORD r = (r5 << 3) | (r5 >> 2);
+						const DWORD g = (g5 << 3) | (g5 >> 2);
+						const DWORD b = (b5 << 3) | (b5 >> 2);
+						rgb = (r << 16) | (g << 8) | b;
+					}
+				}
+				else
+				{
+					rgb = pixelToRgb(value, bpp, palette);
+				}
+				dstRow[x] = alpha | rgb;
 			}
 		}
 	}
@@ -3331,6 +3412,26 @@ Bool CDirectDrawSurface7::downloadD3D9Texture(Bool bPreserveAlpha, Bool bPreserv
 				writePixel(dstRow + x * bytesPerPixel, bpp, (srcValue >> 16) & 0xFFu);
 			else if (preserveAlpha)
 				writePixel(dstRow + x * bytesPerPixel, bpp, srcValue);
+			else if (bpp == 16)
+			{
+				const DWORD rgb = srcValue & 0x00FFFFFFu;
+				DWORD pixel;
+				if (m_ddSurfaceDesc2.ddpfPixelFormat.dwGBitMask == 0x07E0u)
+				{
+					const DWORD r = ((rgb >> 16) & 0xFF) >> 3;
+					const DWORD g = ((rgb >> 8) & 0xFF) >> 2;
+					const DWORD b = (rgb & 0xFF) >> 3;
+					pixel = (r << 11) | (g << 5) | b;
+				}
+				else
+				{
+					const DWORD r = ((rgb >> 16) & 0xFF) >> 3;
+					const DWORD g = ((rgb >> 8) & 0xFF) >> 3;
+					const DWORD b = (rgb & 0xFF) >> 3;
+					pixel = (r << 10) | (g << 5) | b;
+				}
+				writePixel(dstRow + x * bytesPerPixel, bpp, pixel);
+			}
 			else writePixel(dstRow + x * bytesPerPixel, bpp, rgbToPixel(srcValue & 0x00FFFFFFu, bpp, palette));
 		}
 	}
@@ -3366,9 +3467,12 @@ Bool CDirectDrawSurface7::drawD3D9Blit(CDirectDrawSurface7* sourceSurface, IDire
 
 	setD3D9BlendStates(device, bSrcKey);
 	device->SetRenderState(D3DRS_SCISSORTESTENABLE, TRUE);
+	device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+	device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+	device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
 	device->SetTexture(0, sourceTexture);
 
-	const FLOAT left = FLOAT(rDestRect.left), top = FLOAT(rDestRect.top), right = FLOAT(rDestRect.right), bottom = FLOAT(rDestRect.bottom);
+	const FLOAT left = FLOAT(rDestRect.left) - 0.5f, top = FLOAT(rDestRect.top) - 0.5f, right = FLOAT(rDestRect.right) - 0.5f, bottom = FLOAT(rDestRect.bottom) - 0.5f;
 	const FLOAT u0 = FLOAT(rSrcRect.left) / FLOAT(srcW);
 	const FLOAT v0 = FLOAT(rSrcRect.top) / FLOAT(srcH);
 	const FLOAT u1 = (FLOAT(rSrcRect.left) + (right - left)) / FLOAT(srcW);
@@ -3432,7 +3536,7 @@ Bool CDirectDrawSurface7::drawD3D9ColorFill(const RECT& rDestRect, DWORD color)
 	device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
 	device->SetFVF(D3D9ColorFvf);
 
-	const FLOAT left = FLOAT(r.left), top = FLOAT(r.top), right = FLOAT(r.right), bottom = FLOAT(r.bottom);
+	const FLOAT left = FLOAT(r.left) - 0.5f, top = FLOAT(r.top) - 0.5f, right = FLOAT(r.right) - 0.5f, bottom = FLOAT(r.bottom) - 0.5f;
 	const D3D9ColorVertex quad[4] =
 	{
 		{left, top, 0.0f, 1.0f, color},
@@ -3478,14 +3582,17 @@ Bool CDirectDrawSurface7::presentD3D9()
 	{
 		setD3D9BlendStates(device, False);
 		device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+		device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+		device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+		device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
 		device->SetTexture(0, framebuffer->lpTexture);
 		const FLOAT w = FLOAT(desc.Width), h = FLOAT(desc.Height);
 		const D3D9QuadVertex quad[4] =
 		{
-			{0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f},
-			{w, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f},
-			{w, h, 0.0f, 1.0f, 1.0f, 1.0f},
-			{0.0f, h, 0.0f, 1.0f, 0.0f, 1.0f}
+			{-0.5f, -0.5f, 0.0f, 1.0f, 0.0f, 0.0f},
+			{w - 0.5f, -0.5f, 0.0f, 1.0f, 1.0f, 0.0f},
+			{w - 0.5f, h - 0.5f, 0.0f, 1.0f, 1.0f, 1.0f},
+			{-0.5f, h - 0.5f, 0.0f, 1.0f, 0.0f, 1.0f}
 		};
 		if (SUCCEEDED(device->BeginScene()))
 		{
@@ -4114,6 +4221,11 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		RECT r = lpDestRect ? *lpDestRect : bounds;
 		if (!::IntersectRect(&r, &r, &bounds))
 			return DD_OK;
+
+		// A color fill on a clipped surface must not touch a fully clipped area.
+		if (!clipListIntersectsRect(m_clipper, r))
+			return DD_OK;
+
 		if (!createD3D9Resources())
 			return DDERR_GENERIC;
 
@@ -4186,6 +4298,16 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 				}
 			}
 		}
+	}
+
+	// A fully clipped blit must not touch the surface (no texture upload/download).
+	RECT clipTarget;
+	::IntersectRect(&clipTarget, &dRect, &bounds);
+	if (!clipRectsIntersectRect(clipRects, clipCount, clipTarget))
+	{
+		if (clipData != NULL)
+			free(clipData);
+		return DD_OK;
 	}
 
 	BYTE* savedDst = NULL;

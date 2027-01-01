@@ -166,6 +166,8 @@ private:
 		BOOL bOverlayPositioned;
 		RECT rOverlayRect; // last geometry applied to the overlay window
 		BOOL bOverlayTopmost;
+		BOOL bMinimized;
+		BOOL bForceRedraw;
 		WNDPROC wndProc; // original
 
 		struct StatusBar

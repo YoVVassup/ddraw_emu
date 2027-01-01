@@ -387,7 +387,7 @@ Void DirectDraw::logFlags(const Char* variableName, FlagsType flagsType, DWORD d
 	buffer[length + 0] = ']';
 	buffer[length + 1] = '\0';
 
-	DDrawDebugLog(buffer);
+	DxEmu::debugLogText("DirectDraw", buffer);
 }
 
 Int32s DirectDraw::objectToString(const LPDDSCAPS lpDDSCaps, Char* buffer, Int32s size)
@@ -630,7 +630,17 @@ Int32s DirectDraw::objectToString(const LPDIRECTDRAWSURFACE7 lpDDSurface, Char* 
 		instanceName = "Unknown";
 	} else instanceName = directDrawSurface->getInstanceName();
 
+#if DDRAW_PROXY
 	return sprintf_s(buffer, size, "Instance = %s", instanceName);
+#else
+	if (directDrawSurface == NULL)
+		return sprintf_s(buffer, size, "Instance = %s", instanceName);
+
+	return sprintf_s(buffer, size, "Surface(0x%p)[%s; %ux%u; %u bpp; primary=%d; backbuffer=%d]",
+		lpDDSurface, instanceName, directDrawSurface->getWidth(), directDrawSurface->getHeight(),
+		directDrawSurface->getBpp(), directDrawSurface->isPrimarySurface() ? 1 : 0,
+		directDrawSurface->isBackbufferSurface() ? 1 : 0);
+#endif
 }
 
 Int32s DirectDraw::objectToString(const LPDIRECTDRAWPALETTE lpDDPalette, Char* buffer, Int32s size)
@@ -761,7 +771,6 @@ Int32s DirectDraw::objectToString(HWND hWnd, Char* buffer, Int32s size)
 
 Bool DirectDraw::convertSurfaceDesc(LPDDSURFACEDESC lpDDSurfaceDesc, const LPDDSURFACEDESC2 lpDDSurfaceDesc2)
 {
-	DDrawDebugLog("Converting DDSURFACEDESC2(0x%p) to DDSURFACEDESC(0x%p)", lpDDSurfaceDesc2, lpDDSurfaceDesc);
 
 	if ((lpDDSurfaceDesc == NULL) || (lpDDSurfaceDesc2 == NULL) || (reinterpret_cast<Void*>(lpDDSurfaceDesc2) == reinterpret_cast<Void*>(lpDDSurfaceDesc)))
 	{
@@ -775,7 +784,6 @@ Bool DirectDraw::convertSurfaceDesc(LPDDSURFACEDESC lpDDSurfaceDesc, const LPDDS
 
 Bool DirectDraw::convertSurfaceDesc(LPDDSURFACEDESC2 lpDDSurfaceDesc2, const LPDDSURFACEDESC lpDDSurfaceDesc)
 {
-	DDrawDebugLog("Converting DDSURFACEDESC(0x%p) to DDSURFACEDESC2(0x%p)", lpDDSurfaceDesc, lpDDSurfaceDesc2);
 
 	if ((lpDDSurfaceDesc2 == NULL) || (lpDDSurfaceDesc == NULL) || (reinterpret_cast<Void*>(lpDDSurfaceDesc) == reinterpret_cast<Void*>(lpDDSurfaceDesc2)))
 	{
@@ -850,12 +858,12 @@ Bool DirectDraw::fillPixelFormat(DWORD dwBPP, LPDDPIXELFORMAT lpDDPixelFormat)
 		switch (dwBPP)
 		{
 			case 16:
-			{	// X1R5G5B5
-				cRedShift = 10;
+			{	// R5G6B5 (matches pixelToRgb/rgbToPixel conversion)
+				cRedShift = 11;
 				cRedBits = 5;
 
 				cGreenShift = 5;
-				cGreenBits = 5;
+				cGreenBits = 6;
 
 				cBlueShift = 0;
 				cBlueBits = 5;

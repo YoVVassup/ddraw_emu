@@ -282,6 +282,8 @@ namespace DxEmu
 
 	void ensureOutputDirectories();
 	void debugLog(const char* module, const char* format, ...);
+	void debugLogText(const char* module, const char* text);
+	bool isDebugEnabled();
 	void closeDebugLog();
 	void debugLogFlags(const char* module, const char* type, DWORD flags);
 	void hookMethod(void* interfacePointer, int index, void* newFunction, void** originalFunction);

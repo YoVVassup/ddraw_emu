@@ -125,6 +125,7 @@ public:
 	Bool hasCaps(DWORD dwCaps) const;
 
 	Bool hasPixelsChanged() const; // pixels has been changes due to blitting or locking
+	LPVOID getPixels() const { return m_ddSurfaceDesc2.lpSurface; }
 	HRESULT getInitResult() const { return m_initResult; }
 	void DDrawEmuTestDetachPixels() { m_ddSurfaceDesc2.lpSurface = NULL; }
 

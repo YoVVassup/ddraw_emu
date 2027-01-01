@@ -221,11 +221,16 @@ void DxEmu::closeDebugLog()
 
 void DxEmu::debugLog(const char* module, const char* format, ...)
 {
+	static ULONGLONG s_firstTick = 0;
+	if (s_firstTick == 0)
+		s_firstTick = ::GetTickCount64();
+	const ULONGLONG elapsedMs = ::GetTickCount64() - s_firstTick;
+
 	char buffer[2048];
 	buffer[0] = '\0';
-	int length = 0;
+	int length = sprintf_s(buffer, sizeof(buffer), "[%8llu.%03llu] ", elapsedMs / 1000, elapsedMs % 1000);
 	if (module != NULL)
-		length = sprintf_s(buffer, sizeof(buffer), "[%s] ", module);
+		length += sprintf_s(buffer + length, sizeof(buffer) - length, "[%s] ", module);
 	if ((format != NULL) && (length >= 0) && (static_cast<size_t>(length) < sizeof(buffer)))
 	{
 		va_list arguments;
@@ -242,6 +247,18 @@ void DxEmu::debugLog(const char* module, const char* format, ...)
 	}
 	writeDebugLogFile(buffer, lineLength);
 	OutputDebugStringA(buffer);
+}
+
+bool DxEmu::isDebugEnabled()
+{
+	return DxEmu::ApplicationInfo::getInstance().config.application.debug.enabled ? true : false;
+}
+
+void DxEmu::debugLogText(const char* module, const char* text)
+{
+	if (!DxEmu::isDebugEnabled())
+		return;
+	DxEmu::debugLog(module, "%s", (text != NULL) ? text : "");
 }
 
 void DxEmu::debugLogFlags(const char* module, const char* type, DWORD flags)

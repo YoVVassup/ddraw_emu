@@ -52,17 +52,15 @@
 
 //////////////////////////////////////////////////////////////////////////
 
-#if DDRAW_DEBUG && DXEMU_DEBUG
-	#define DDrawDebugLog(Format, ...) DxEmuDebugLog(DirectDraw, Format, ##__VA_ARGS__)
-	#define DDrawDebugLogObject(Object) DxEmuDebugLogObject(DirectDraw, Object)
-	#define DDrawDebugLogFlags(Type, Flags) DxEmuDebugLogFlags(DirectDraw, Type, Flags)
-	#define DDrawDebugLogCustom(Name, ...) DxEmuDebugLogCustom(DirectDraw, Name, ##__VA_ARGS__)
-#else
-	#define DDrawDebugLog(...) DxEmuEmptyLine
-	#define DDrawDebugLogObject(...) DxEmuEmptyLine
-	#define DDrawDebugLogFlags(...) DxEmuEmptyLine
-	#define DDrawDebugLogCustom(...) DxEmuEmptyLine
-#endif // DDRAW_DEBUG
+// Runtime-gated detailed logging (enable with debug=1 in dxemu.ini).
+// Formatting helpers follow JeremyAnsel/ddraw_logger (MIT license).
+#define DDrawDebugLog(Format, ...) \
+	do { if (DxEmu::isDebugEnabled()) DxEmu::debugLog("DirectDraw", Format, ##__VA_ARGS__); } while (0)
+#define DDrawDebugLogObject(Object) \
+	do { if (DxEmu::isDebugEnabled()) DirectDraw::logObject(#Object, (Object)); } while (0)
+#define DDrawDebugLogFlags(Type, Flags) \
+	do { if (DxEmu::isDebugEnabled()) DirectDraw::logFlags(#Flags, DirectDraw::Type, (Flags)); } while (0)
+#define DDrawDebugLogCustom(...) ((void)0)
 
 #define DDrawErrorLog(Format, ...) DxEmu::debugLog("DirectDraw", "Error: " Format, ##__VA_ARGS__)
 
@@ -184,8 +182,10 @@ namespace DirectDraw
 
 	#define DDrawWinCheckError(...) //DxEmuWinCheckError(DirectDraw)
 	#define DDrawFunctionFormat(...) DxEmuFunctionFormat(DirectDraw, __VA_ARGS__)
-	#define DDrawMethodProlog(...) DxEmuMethodProlog(DirectDraw, __VA_ARGS__)
-	#define DDrawMethodEpilog(...) DxEmuMethodEpilog(DirectDraw, __VA_ARGS__)
+	#define DDrawMethodProlog(...) \
+		do { if (DxEmu::isDebugEnabled()) DxEmu::debugLog("DirectDraw", ">>> %s", __FUNCTION__); } while (0)
+	#define DDrawMethodEpilog(Result) \
+		do { if (DxEmu::isDebugEnabled()) DxEmu::debugLog("DirectDraw", "<<< %s hr=0x%.8X", __FUNCTION__, static_cast<unsigned>(Result)); return (Result); } while (0)
 
 #if DDRAW_PROXY
 	#define DDrawFunctionProlog(...) DxEmuFunctionProlog(DirectDraw, __VA_ARGS__) \
@@ -357,5 +357,5 @@ Void DirectDraw::logObject(const Char* variableName, const Type variableData)
 	buffer[length + 0] = ']';
 	buffer[length + 1] = '\0';
 
-	DDrawDebugLog(buffer);
+	DxEmu::debugLogText("DirectDraw", buffer);
 }

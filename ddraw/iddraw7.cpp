@@ -435,7 +435,7 @@ HRESULT STDCALL CDirectDraw7::CreatePalette(DWORD dwFlags, LPPALETTEENTRY lpDDCo
 {
 	DDrawMethodProlog(dwFlags, lpDDColorArray, lplpDDPalette, pUnkOuter);
 
-	DDrawDebugLogFlags(PaletteCaps, dwFlags);
+	DDrawDebugLogFlags(FlagsPaletteCaps, dwFlags);
 
 	HRESULT hResult;
 
@@ -609,7 +609,7 @@ HRESULT STDCALL CDirectDraw7::EnumDisplayModes(DWORD dwFlags, LPDDSURFACEDESC2 l
 	DDrawPrepareSurfaceDesc2(lpDDSurfaceDesc2);
 	DDrawPrepareEnumDisplayModes(lpEnumModesCallback, lpContext);
 
-	DDrawDebugLogFlags(EnumDisplayModes, dwFlags);
+	DDrawDebugLogFlags(FlagsEnumDisplayModes, dwFlags);
 	DDrawDebugLogObject(lpDDSurfaceDesc2);
 
 	HRESULT hResult;
@@ -644,6 +644,8 @@ HRESULT STDCALL CDirectDraw7::EnumDisplayModes(DWORD dwFlags, LPDDSURFACEDESC2 l
 
 			ddSurfaceDesc2.dwWidth = devMode.dmPelsWidth;
 			ddSurfaceDesc2.dwHeight = devMode.dmPelsHeight;
+			// Emulate 16-bit desktop (DDrawCompat-style): report 16bpp modes.
+			devMode.dmBitsPerPel = 16;
 			DirectDraw::fillPixelFormat(devMode.dmBitsPerPel, &ddSurfaceDesc2.ddpfPixelFormat);
 			ddSurfaceDesc2.dwRefreshRate = devMode.dmDisplayFrequency;
 
@@ -899,7 +901,7 @@ HRESULT STDCALL CDirectDraw7::SetCooperativeLevel(HWND hWnd, DWORD dwFlags)
 	DDrawMethodProlog(hWnd, dwFlags);
 
 	DDrawDebugLogObject(hWnd);
-	DDrawDebugLogFlags(CoopLevel, dwFlags);
+	DDrawDebugLogFlags(FlagsCoopLevel, dwFlags);
 
 	HRESULT hResult;
 
@@ -2130,6 +2132,7 @@ Bool CDirectDraw7::changeDisplayMode(DWORD dwWidth, DWORD dwHeight, DWORD dwBPP,
 		}
 
 		const LONG lResult = ::ChangeDisplaySettings(&devMode, CDS_FULLSCREEN);
+		DDrawErrorLog("ChangeDisplaySettings(16) returned %ld", lResult);
 		if (lResult != DISP_CHANGE_SUCCESSFUL)
 			DDrawErrorLog("Unable to change display settings!");
 	}
@@ -2252,10 +2255,10 @@ Bool CDirectDraw7::updateWindowStyles()
 	else
 	{
 		m_window.dwStyle &= ~(WS_DLGFRAME | WS_SIZEBOX);
-		m_window.dwStyle |= (WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS);
+		m_window.dwStyle |= (WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | WS_MINIMIZEBOX | WS_SYSMENU);
 
 		m_window.dwStyleEx &= ~(WS_EX_WINDOWEDGE);
-		m_window.dwStyleEx |= (WS_EX_APPWINDOW | WS_EX_TOPMOST);
+		m_window.dwStyleEx |= (WS_EX_APPWINDOW);
 	}
 
 	if (((m_window.dwClassStyle & CS_OWNDC) != CS_OWNDC) && ((m_window.dwClassStyle & CS_CLASSDC) != CS_CLASSDC))
@@ -2331,7 +2334,7 @@ Bool CDirectDraw7::updateRenderOverlay()
 
 	const INT width = clientRect.right - clientRect.left;
 	const INT height = clientRect.bottom - clientRect.top;
-	const HWND zOrder = isWindowedMode() ? HWND_TOP : HWND_TOPMOST;
+	const HWND zOrder = HWND_TOP;
 	const BOOL bTopmost = (zOrder == HWND_TOPMOST);
 
 	// Skip the SetWindowPos call when the overlay already has this geometry.
@@ -2536,6 +2539,77 @@ LRESULT CALLBACK CDirectDraw7::windowProcedure(HWND hWnd, UINT uMsg, WPARAM wPar
 			hResult = (bProcessed ? 0 : -1);
 			break;
 		}
+		WMCase(WM_SIZE)
+			DxEmu::debugLog("DirectDraw", "WM_SIZE: wParam=%u lParam=%ld IsIconic=%d", (unsigned)wParam, (long)lParam, ::IsIconic(hWnd));
+			if (wParam == SIZE_MINIMIZED)
+			{
+				directDraw->m_window.bMinimized = TRUE;
+			}
+			else if (wParam == SIZE_RESTORED)
+			{
+				directDraw->m_window.bMinimized = FALSE;
+				directDraw->m_window.bForceRedraw = TRUE;
+				::InvalidateRect(hWnd, NULL, TRUE);
+				::UpdateWindow(hWnd);
+			}
+			// Forward WM_SIZE to the game (like DDrawCompat), so it can pause and
+			// release/restore its surfaces correctly on minimize/restore.
+			bProcessed = FALSE;
+			hResult = 0;
+			break;
+		}
+
+		WMCase(WM_ACTIVATEAPP)
+			DxEmu::debugLog("DirectDraw", "WM_ACTIVATEAPP: wParam=%ld bMinimized=%d", (long)wParam, (int)directDraw->m_window.bMinimized);
+			if (wParam == 0)
+			{
+				// App deactivated: do not pause rendering; keep the last frame on screen.
+				directDraw->m_window.bForceRedraw = TRUE;
+			}
+			else
+			{
+				directDraw->m_window.bForceRedraw = TRUE;
+				::InvalidateRect(hWnd, NULL, TRUE);
+				::UpdateWindow(hWnd);
+			}
+			bProcessed = FALSE;
+			hResult = 0;
+			break;
+		}
+
+		WMCase(WM_ACTIVATE)
+			DxEmu::debugLog("DirectDraw", "WM_ACTIVATE: wParam=0x%08X (lo=%u hi=%u) lParam=%ld bMinimized=%d", (unsigned)wParam, (unsigned)LOWORD(wParam), (unsigned)HIWORD(wParam), (long)lParam, (int)directDraw->m_window.bMinimized);
+			if (LOWORD(wParam) != WA_INACTIVE)
+			{
+				directDraw->m_window.bMinimized = FALSE;
+				directDraw->m_window.bForceRedraw = TRUE;
+			}
+			// Always forward to the game, like DDrawCompat does.
+			bProcessed = FALSE;
+			hResult = 0;
+			break;
+		}
+
+		WMCase(WM_NCACTIVATE)
+			DxEmu::debugLog("DirectDraw", "WM_NCACTIVATE: wParam=%ld lParam=%ld bMinimized=%d", (long)wParam, (long)lParam, (int)directDraw->m_window.bMinimized);
+			bProcessed = FALSE;
+			hResult = 0;
+			break;
+		}
+
+		WMCase(WM_SYSCOMMAND)
+			DxEmu::debugLog("DirectDraw", "WM_SYSCOMMAND: wParam=0x%08X lParam=%ld", (unsigned)wParam, (long)lParam);
+			if ((wParam & 0xFFF0) == SC_MINIMIZE)
+			{
+				DxEmu::debugLog("DirectDraw", "SC_MINIMIZE received - handling directly");
+				hResult = ::DefWindowProc(hWnd, uMsg, wParam, lParam);
+				bProcessed = TRUE;
+				break;
+			}
+			bProcessed = FALSE;
+			hResult = 0;
+			break;
+		}
 		WMCase(WM_DDRAW_INIT)
 			assert(lParam == WM_DDRAW_INIT);
 
@@ -2631,11 +2705,16 @@ LRESULT CALLBACK CDirectDraw7::windowProcedure(HWND hWnd, UINT uMsg, WPARAM wPar
 			break;
 		}
 		WMCase(WM_KILLFOCUS)
+			DxEmu::debugLog("DirectDraw", "WM_KILLFOCUS: wParam=%ld bMinimized=%d", (long)wParam, (int)directDraw->m_window.bMinimized);
 			// Games use focus changes to enable or release keyboard input.
 			bOriginal = TRUE;
 			break;
 		}
 		WMCase(WM_SETFOCUS)
+			DxEmu::debugLog("DirectDraw", "WM_SETFOCUS: wParam=%ld bMinimized=%d", (long)wParam, (int)directDraw->m_window.bMinimized);
+			directDraw->m_window.bMinimized = FALSE;
+			directDraw->m_window.bForceRedraw = TRUE;
+			::InvalidateRect(hWnd, NULL, TRUE);
 			bOriginal = TRUE;
 			break;
 		}
@@ -2896,11 +2975,15 @@ Bool CDirectDraw7::resetD3D9Device(RenderDevice& renderDevice)
 	HRESULT hr = renderDevice.lpD3DDevice->Reset(&renderDevice.d3dPresentParams);
 	if (FAILED(hr))
 	{
+		DDrawErrorLog("resetD3D9Device: Reset failed hr=0x%08X", (unsigned)hr);
 		return False;
 	}
 
 	if (!recreateSurfaceD3D9Resources())
+	{
+		DDrawErrorLog("resetD3D9Device: recreateSurfaceD3D9Resources failed");
 		return False;
+	}
 
 	updateViewport();
 	return True;
@@ -2908,7 +2991,12 @@ Bool CDirectDraw7::resetD3D9Device(RenderDevice& renderDevice)
 
 void CDirectDraw7::updateD3D9PresentParams(RenderDevice& renderDevice)
 {
-	const Bool windowed = isWindowedMode();
+	// Like DDrawCompat, present fullscreen in a borderless window (windowed swap
+	// chain) when fullscreen is forced. This avoids exclusive fullscreen device
+	// loss on focus loss/minimize, which caused stale/missing overlays.
+	const DxEmu::ApplicationInfo& applicationInfo = DxEmu::ApplicationInfo::getInstance();
+	const Bool borderlessFullscreen = applicationInfo.config.window.forceFullscreen ? TRUE : FALSE;
+	const Bool windowed = (isWindowedMode() || borderlessFullscreen) ? TRUE : FALSE;
 	renderDevice.d3dPresentParams.Windowed = windowed ? TRUE : FALSE;
 
 	const DWORD width = windowed
@@ -2930,7 +3018,10 @@ extern "C" BOOL STDCALL DDrawEmuTestResetD3D9Device()
 {
 #if DDRAW_DIRECT3D && !DDRAW_OPENGL
 	CDirectDraw7* directDraw = CDirectDraw7::getCurrentInstance();
-	if (directDraw == NULL || !directDraw->acquireRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex))
+	if (directDraw == NULL)
+		return FALSE;
+	directDraw->initializeRenderingDevice();
+	if (!directDraw->acquireRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex))
 		return FALSE;
 
 	const Bool result = directDraw->resetD3D9Device(directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex));
@@ -3024,18 +3115,46 @@ Bool CDirectDraw7::acquireRenderDevice(Int32u deviceIndex)
 				return False;
 			}
 			HRESULT coop = renderDevice.lpD3DDevice->TestCooperativeLevel();
+			DxEmu::debugLog("DirectDraw", "acquireRenderDevice: coop=0x%08X", (unsigned)coop);
 			if (coop == D3DERR_DEVICELOST)
 			{
-				UnlockMutex(&renderDevice.csLockGuard);
-				return False;
-			}
-			if (coop == D3DERR_DEVICENOTRESET)
-			{
-				if (!resetD3D9Device(renderDevice))
+				DDrawErrorLog("acquireRenderDevice: device lost, recreating device");
+				destroySurfaceD3D9Resources();
+				if (renderDevice.lpD3DDevice != NULL)
+				{
+					renderDevice.lpD3DDevice->Release();
+					renderDevice.lpD3DDevice = NULL;
+				}
+				renderDevice.bInitialized = FALSE;
+				Bool ok = initializeRenderingDevice();
+				DDrawErrorLog("acquireRenderDevice: recreate ok=%d", (int)ok);
+				if (!ok)
 				{
 					UnlockMutex(&renderDevice.csLockGuard);
 					return False;
 				}
+				coop = D3D_OK;
+			}
+			// Attempt recovery on any non-OK state, not just DEVICENOTRESET.
+			if (coop != D3D_OK)
+			{
+				DDrawErrorLog("acquireRenderDevice: attempting reset on coop=0x%08X", (unsigned)coop);
+				if (!isWindowedMode())
+				{
+					if (SUCCEEDED(RenderDevice::lpD3D->GetAdapterDisplayMode(D3DADAPTER_DEFAULT, &renderDevice.d3dDisplayMode)))
+					{
+						m_display.dwCurrentWidth = renderDevice.d3dDisplayMode.Width;
+						m_display.dwCurrentHeight = renderDevice.d3dDisplayMode.Height;
+						m_display.dwCurrentRefreshRate = renderDevice.d3dDisplayMode.RefreshRate;
+					}
+				}
+				if (!resetD3D9Device(renderDevice))
+				{
+					DDrawErrorLog("acquireRenderDevice: reset failed");
+					UnlockMutex(&renderDevice.csLockGuard);
+					return False;
+				}
+				DDrawErrorLog("acquireRenderDevice: reset succeeded");
 			}
 #endif // DDRAW_OPENGL
 
@@ -3102,6 +3221,7 @@ Bool CDirectDraw7::releaseRenderDevice()
 
 Bool CDirectDraw7::renderFrame()
 {
+
 	LARGE_INTEGER liCounterValue;
 	::QueryPerformanceCounter(&liCounterValue);
 	const Int64u counterValue = liCounterValue.QuadPart;
@@ -3125,8 +3245,14 @@ Bool CDirectDraw7::renderFrame()
 			frameRate.initialCounter = counterValue;
 		}
 
-		if (frameRate.sliceTime < frameRate.timePerFrame)
+		if (m_window.bForceRedraw)
+		{
+			frameRate.previousCounter = counterValue;
+		}
+		else if (frameRate.sliceTime < frameRate.timePerFrame)
+		{
 			return 0;
+		}
 		else frameRate.previousCounter = counterValue;
 	}
 	else
@@ -3138,6 +3264,28 @@ Bool CDirectDraw7::renderFrame()
 	CDirectDrawSurface7* primarySurface = m_primarySurface;
 	if (primarySurface == NULL)
 		return True;
+
+	// Self-correct a stuck minimized flag: if the window is no longer minimized,
+	// clear the flag so rendering resumes (some restore paths do not send SIZE_RESTORED).
+	if (m_window.bMinimized)
+	{
+		WINDOWPLACEMENT wp = { sizeof(wp) };
+		if (::GetWindowPlacement(m_window.hWnd, &wp) &&
+		    wp.showCmd != SW_SHOWMINIMIZED && wp.showCmd != SW_MINIMIZE)
+		{
+			m_window.bMinimized = FALSE;
+			m_window.bForceRedraw = TRUE;
+			DxEmu::debugLog("DirectDraw", "renderFrame: cleared stuck bMinimized (showCmd=%d)", (int)wp.showCmd);
+			::InvalidateRect(m_window.hWnd, NULL, TRUE);
+		}
+	}
+
+	// Skip rendering while minimized to avoid hammering a lost device.
+	if (m_window.bMinimized)
+	{
+		DxEmu::debugLog("DirectDraw", "renderFrame: skipped (minimized)");
+		return True;
+	}
 
 	primarySurface->acquireAccess();
 
@@ -3164,10 +3312,16 @@ Bool CDirectDraw7::renderFrame()
 		if (acquireRenderDevice(RenderDevice::PrimaryDeviceIndex))
 		{
 			RenderDevice& renderDevice = getRenderDevice(RenderDevice::PrimaryDeviceIndex);
+			HRESULT coop = renderDevice.lpD3DDevice ? renderDevice.lpD3DDevice->TestCooperativeLevel() : E_FAIL;
+			DxEmu::debugLog("DirectDraw", "renderFrame: acquired device, coop=0x%08X", (unsigned)coop);
 			if (renderDevice.lpD3DDevice != NULL && primarySurface->presentD3D9())
 				renderDevice.lpD3DDevice->Present(NULL, NULL, NULL, NULL);
 
 			releaseRenderDevice();
+		}
+		else
+		{
+			DxEmu::debugLog("DirectDraw", "renderFrame: acquireRenderDevice failed");
 		}
 #endif // DDRAW_OPENGL
 }
@@ -3175,6 +3329,8 @@ Bool CDirectDraw7::renderFrame()
 	primarySurface->releaseAccess();
 
 	frameRate.totalCount++;
+
+	m_window.bForceRedraw = FALSE;
 
 #if !DDRAW_INGAME_RENDER
 	if (m_window.statusBar.hWnd != NULL)
@@ -3201,9 +3357,11 @@ DWORD WINAPI CDirectDraw7::renderProcedure(LPVOID lpThreadParameter)
 
 	while (!renderInfo->terminated)
 	{
+
 		directDraw->renderFrame();
 		Sleep(30);
 	}
+	DxEmu::debugLog("DirectDraw", "renderProcedure: exited loop");
 
 	return 0;
 }
