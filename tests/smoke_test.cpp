@@ -3626,6 +3626,14 @@ static int smokeFillSurface(IDirectDrawSurface7* surface, DWORD bpp, DWORD value
     return surface->Unlock(NULL) == DD_OK;
 }
 
+static HRESULT smokeColorFill(IDirectDrawSurface7* surface, RECT* rect, DWORD color)
+{
+    DDBLTFX fx = {};
+    fx.dwSize = sizeof(fx);
+    fx.dwFillColor = color;
+    return surface->Blt(rect, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx);
+}
+
 static int smokeWritePixel(IDirectDrawSurface7* surface, DWORD x, DWORD y, DWORD bpp, DWORD value)
 {
     DDSURFACEDESC2 locked = {};
@@ -4739,6 +4747,24 @@ static int testBlitClipper(HMODULE hModule)
         if (!smokeExpectPixel(dst, 32, 5, 5, 0x00445566, "Clipper fill rect1 left")) break;
         if (!smokeExpectPixel(dst, 32, 3, 3, 0x00445566, "Clipper fill middle")) break;
 
+        // Clip rectangles that extend past the surface must be clipped to its bounds.
+        data.h.nCount = 2;
+        data.h.nRgnSize = 2 * sizeof(RECT);
+        data.h.rcBound.left = -2; data.h.rcBound.top = -2;
+        data.h.rcBound.right = 10; data.h.rcBound.bottom = 10;
+        data.r[0].left = -2; data.r[0].top = -2; data.r[0].right = 2; data.r[0].bottom = 2;
+        data.r[1].left = 6; data.r[1].top = 6; data.r[1].right = 10; data.r[1].bottom = 10;
+        if (clipper->SetClipList(reinterpret_cast<LPRGNDATA>(&data), 0) != DD_OK) break;
+        if (!smokeFillSurface(dst, 32, 0x00445566)) break;
+        if (dst->Blt(NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fillFx) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00AABBCC, "Clipper out-of-bounds fill rect0 first")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 1, 0x00AABBCC, "Clipper out-of-bounds fill rect0 last")) break;
+        if (!smokeExpectPixel(dst, 32, 2, 2, 0x00445566, "Clipper out-of-bounds fill rect0 outside")) break;
+        if (!smokeExpectPixel(dst, 32, 6, 6, 0x00AABBCC, "Clipper out-of-bounds fill rect1 first")) break;
+        if (!smokeExpectPixel(dst, 32, 7, 7, 0x00AABBCC, "Clipper out-of-bounds fill rect1 last")) break;
+        if (!smokeExpectPixel(dst, 32, 5, 5, 0x00445566, "Clipper out-of-bounds fill rect1 outside")) break;
+        if (!smokeExpectPixel(dst, 32, 3, 3, 0x00445566, "Clipper out-of-bounds fill middle")) break;
+
         if (dst->SetClipper(NULL) != DD_OK) break;
         if (clipper->Release() != 0) break;
         clipper = NULL;
@@ -4786,14 +4812,6 @@ static int testEmptyClipper(HMODULE hModule)
     HWND hChild = NULL;
     int exitCode = 1;
 
-    auto colorFill = [](IDirectDrawSurface7* surface, RECT* rect, DWORD color) -> HRESULT
-    {
-        DDBLTFX fx = {};
-        fx.dwSize = sizeof(fx);
-        fx.dwFillColor = color;
-        return surface->Blt(rect, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx);
-    };
-
     do
     {
         HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
@@ -4820,7 +4838,7 @@ static int testEmptyClipper(HMODULE hModule)
         if (!smokeExpectPixel(dst, 32, 7, 7, 0x00445566, "EmptyClipper blit last")) break;
         if (!smokeExpectPixel(dst, 32, 3, 3, 0x00445566, "EmptyClipper blit middle")) break;
 
-        if (colorFill(dst, NULL, 0x00AABBCC) != DD_OK) break;
+        if (smokeColorFill(dst, NULL, 0x00AABBCC) != DD_OK) break;
         if (!smokeExpectPixel(dst, 32, 0, 0, 0x00445566, "EmptyClipper fill first")) break;
         if (!smokeExpectPixel(dst, 32, 7, 7, 0x00445566, "EmptyClipper fill last")) break;
         if (!smokeExpectPixel(dst, 32, 3, 3, 0x00445566, "EmptyClipper fill middle")) break;
@@ -4843,6 +4861,119 @@ static int testEmptyClipper(HMODULE hModule)
     if (src != NULL) src->Release();
     if (dd7 != NULL) dd7->Release();
     if (hChild != NULL) DestroyWindow(hChild);
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testClipListFallback(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    typedef void (WINAPI *SetFailGetClipListProc)(BOOL);
+    SetFailGetClipListProc setFailGetClipList = reinterpret_cast<SetFailGetClipListProc>(
+        GetProcAddress(hModule, "DDrawEmuTestSetFailGetClipList"));
+    if (createEx == NULL || setFailGetClipList == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeClipListFallbackWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    IDirectDrawClipper* clipper = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        src = smokeCreateSurface(dd7, 8, 8, 32);
+        dst = smokeCreateSurface(dd7, 8, 8, 32);
+        if (src == NULL || dst == NULL) break;
+        if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL) break;
+        if (dst->SetClipper(clipper) != DD_OK) break;
+
+        // An explicit empty clip list (nCount == 0) must not change the surface.
+        RGNDATAHEADER emptyList = {};
+        emptyList.dwSize = sizeof(emptyList);
+        emptyList.iType = RDH_RECTANGLES;
+        emptyList.nCount = 0;
+        if (clipper->SetClipList(reinterpret_cast<LPRGNDATA>(&emptyList), 0) != DD_OK) break;
+        if (!smokeFillSurface(src, 32, 0x00112233)) break;
+        if (!smokeFillSurface(dst, 32, 0x00445566)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00445566, "EmptyClipList blit first")) break;
+        if (!smokeExpectPixel(dst, 32, 7, 7, 0x00445566, "EmptyClipList blit last")) break;
+        if (!smokeExpectPixel(dst, 32, 3, 3, 0x00445566, "EmptyClipList blit middle")) break;
+        if (smokeColorFill(dst, NULL, 0x00AABBCC) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00445566, "EmptyClipList fill first")) break;
+        if (!smokeExpectPixel(dst, 32, 7, 7, 0x00445566, "EmptyClipList fill last")) break;
+        if (!smokeExpectPixel(dst, 32, 3, 3, 0x00445566, "EmptyClipList fill middle")) break;
+
+        // Size 0 and a GetClipList error both use the destination fallback.
+        RECT destRect = { 1, 1, 4, 4 };
+        RECT fillRect = { 2, 2, 5, 5 };
+        bool fallbackOk = true;
+        for (int mode = 0; mode < 2 && fallbackOk; mode++)
+        {
+            const char* const name = (mode == 0) ? "NoClipList" : "FailGetClipList";
+            if (mode == 0)
+            {
+                if (clipper->SetClipList(NULL, 0) != DD_OK) { fallbackOk = false; break; }
+            }
+            else setFailGetClipList(TRUE);
+
+            auto expect = [&](DWORD x, DWORD y, DWORD expected, const char* what)
+            {
+                char label[64];
+                snprintf(label, sizeof(label), "%s %s", name, what);
+                return smokeExpectPixel(dst, 32, x, y, expected, label) != 0;
+            };
+
+            if (!smokeFillSurface(src, 32, 0x00112233)) { fallbackOk = false; break; }
+            if (!smokeFillSurface(dst, 32, 0x00445566)) { fallbackOk = false; break; }
+            if (dst->Blt(&destRect, src, NULL, DDBLT_WAIT, NULL) != DD_OK) { fallbackOk = false; break; }
+            if (!expect(1, 1, 0x00112233, "blit inside") ||
+                !expect(0, 0, 0x00445566, "blit outside first") ||
+                !expect(7, 7, 0x00445566, "blit outside last")) { fallbackOk = false; break; }
+            if (!smokeFillSurface(dst, 32, 0x00445566)) { fallbackOk = false; break; }
+            if (smokeColorFill(dst, &fillRect, 0x00AABBCC) != DD_OK) { fallbackOk = false; break; }
+            if (!expect(2, 2, 0x00AABBCC, "fill inside") ||
+                !expect(0, 0, 0x00445566, "fill outside first") ||
+                !expect(7, 7, 0x00445566, "fill outside last")) { fallbackOk = false; break; }
+        }
+        if (!fallbackOk) break;
+
+        if (dst->SetClipper(NULL) != DD_OK) break;
+        if (clipper->Release() != 0) break;
+        clipper = NULL;
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    setFailGetClipList(FALSE);
+    if (clipper != NULL) clipper->Release();
+    if (dst != NULL) dst->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
     DestroyWindow(hWnd);
     UnregisterClassA(windowClassName, hInstance);
     return exitCode;
@@ -5401,6 +5532,8 @@ int main(int argc, char** argv)
     if (testBlitClipper(hModule) != 0) { fprintf(stderr, "FAIL BlitClipper\n"); return 1; }
     fprintf(stderr, "EmptyClipper\n"); fflush(stderr);
     if (testEmptyClipper(hModule) != 0) { fprintf(stderr, "FAIL EmptyClipper\n"); return 1; }
+    fprintf(stderr, "ClipListFallback\n"); fflush(stderr);
+    if (testClipListFallback(hModule) != 0) { fprintf(stderr, "FAIL ClipListFallback\n"); return 1; }
     fprintf(stderr, "DIBSectionFailure\n"); fflush(stderr);
     if (testDIBSectionFailure(hModule) != 0) { fprintf(stderr, "FAIL DIBSectionFailure\n"); return 1; }
     fprintf(stderr, "CreateSurfaceInvalidParams\n"); fflush(stderr);

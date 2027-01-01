@@ -3104,6 +3104,8 @@ namespace
 				std::free(lpData);
 		}
 
+		// An empty list skips drawing. Other failures use the fallback
+		// rectangle (fail-open), like the GL path.
 		void init(CDirectDrawClipper* clipper, const RECT& fallbackRect)
 		{
 			defaultRect = fallbackRect;
@@ -3121,6 +3123,14 @@ namespace
 
 			DWORD size = clipSize;
 			if (FAILED(clipper->GetClipList(NULL, lpData, &size)))
+			{
+				std::free(lpData);
+				lpData = NULL;
+				return;
+			}
+
+			const DWORD dwMaxRects = (clipSize - sizeof(RGNDATAHEADER)) / sizeof(RECT);
+			if (lpData->rdh.nCount > dwMaxRects)
 			{
 				std::free(lpData);
 				lpData = NULL;
