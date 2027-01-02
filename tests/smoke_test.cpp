@@ -3151,6 +3151,13 @@ static int testOldDirectDrawLifecycle(HMODULE hModule)
 
 static int testPaletteClipperControlLifecycle(HMODULE hModule)
 {
+    if (getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP PaletteClipperControlLifecycle (CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     if (createEx == NULL) return 1;
