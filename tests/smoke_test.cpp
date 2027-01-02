@@ -5011,16 +5011,17 @@ static int testBltColorKeyRange(HMODULE hModule)
         if (!smokeExpectPixel(dst, 32, 2, 0, 0x00020000, "SrcKeyRange copy")) break;
 
         DDCOLORKEY dstKey = {};
-        dstKey.dwColorSpaceLowValue = 0x00808080;
-        dstKey.dwColorSpaceHighValue = 0x00808080;
+        dstKey.dwColorSpaceLowValue = 0x00000000;
+        dstKey.dwColorSpaceHighValue = 0x00010000;
         if (dst->SetColorKey(DDCKEY_DESTBLT, &dstKey) != DD_OK) break;
         if (!smokeFillSurface(src, 32, 0x00000030)) break;
-        if (!smokeFillSurface(dst, 32, 0x00404040)) break;
-        if (!smokeWritePixel(dst, 0, 0, 32, 0x00808080)) break;
-        if (!smokeWritePixel(dst, 5, 5, 32, 0x00808080)) break;
+        if (!smokeFillSurface(dst, 32, 0x00020000)) break;
+        if (!smokeWritePixel(dst, 0, 0, 32, 0x00000001)) break;
+        if (!smokeWritePixel(dst, 5, 5, 32, 0x00000020)) break;
+        if (!smokeWritePixel(dst, 1, 0, 32, 0x00020000)) break;
         if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYDEST, NULL) != DD_OK) break;
-        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x00808080, "DestKeyRange key0")) break;
-        if (!smokeExpectPixelExact(dst, 32, 5, 5, 0x00808080, "DestKeyRange key1")) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x00000001, "DestKeyRange key0")) break;
+        if (!smokeExpectPixelExact(dst, 32, 5, 5, 0x00000020, "DestKeyRange key1")) break;
         if (!smokeExpectPixel(dst, 32, 1, 0, 0x00000030, "DestKeyRange copy")) break;
 
         if (dst->Release() != 0) break;
