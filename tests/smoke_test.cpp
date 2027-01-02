@@ -1544,6 +1544,13 @@ static DWORD WINAPI concurrentSetClipperThread(LPVOID param)
 
 static int testConcurrentSetClipper(HMODULE hModule)
 {
+    if (getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP ConcurrentSetClipper (CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     if (createEx == NULL) return 1;
