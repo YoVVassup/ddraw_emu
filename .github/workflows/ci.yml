@@ -14,6 +14,7 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msys-environment: mingw32
+          cache: true
           install: >-
             mingw-w64-i686-gcc
             mingw-w64-i686-cmake
@@ -25,13 +26,25 @@ jobs:
           cmake -S . -B build/gl -G Ninja -DCMAKE_BUILD_TYPE=Release
           ninja -C build/gl
 
+      - name: Cache Mesa software OpenGL
+        uses: actions/cache@v4
+        with:
+          path: |
+            mesa.7z
+            Mesa
+          key: mesa-26.3.3-windows-x86
+
       - name: Install Mesa software OpenGL
         shell: pwsh
         run: |
           $ProgressPreference = "SilentlyContinue"
           $mesaUrl = "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z"
-          Invoke-WebRequest -Uri $mesaUrl -OutFile mesa.7z
-          & "$env:ProgramFiles\7-Zip\7z.exe" x mesa.7z -oMesa -y | Out-Null
+          if (-not (Test-Path mesa.7z)) {
+            Invoke-WebRequest -Uri $mesaUrl -OutFile mesa.7z
+          }
+          if (-not (Test-Path Mesa)) {
+            & "$env:ProgramFiles\7-Zip\7z.exe" x mesa.7z -oMesa -y | Out-Null
+          }
           Copy-Item Mesa/x86/opengl32.dll, Mesa/x86/libgallium_wgl.dll build/gl
 
       - name: Smoke test GL
