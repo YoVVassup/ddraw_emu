@@ -127,6 +127,7 @@ CDirectDrawSurface7::CDirectDrawSurface7(CDirectDraw7* directDraw, LPDDSURFACEDE
 	
 #if DDRAW_PROXY
 	m_iddrawSurface7 = lpDDSurface;
+	m_parentObject = parentObject;
 #else
 	m_directDraw = NULL;
 	m_palette = NULL;
@@ -168,9 +169,11 @@ CDirectDrawSurface7::CDirectDrawSurface7(CDirectDraw7* directDraw, LPDDSURFACEDE
 
 CDirectDrawSurface7::~CDirectDrawSurface7(Void)
 {
+#if !DDRAW_PROXY
 	m_beingDestroyed = TRUE;
 	if (m_directDraw != NULL)
 		m_directDraw->increaseReference();
+#endif // !DDRAW_PROXY
 
 	DDrawTypeIDestructorProlog(IDirectDrawSurface7);
 
@@ -883,7 +886,22 @@ HRESULT STDCALL CDirectDrawSurface7::Blt(LPRECT lpDestRect, LPDIRECTDRAWSURFACE7
 #if DDRAW_PROXY
 	lpDDSrcSurface = CDirectDrawSurface7::classToInterfacePointer(lpDDSrcSurface);
 
-	hResult = DDrawCallMethod(Blt)(lpDestRect, lpDDSrcSurface, lpSrcRect, dwFlags, lpDDBltFx);
+	// Unwrap the surface pointers nested in DDBLTFX without changing the
+	// caller's structure: work on a local copy.
+	DDBLTFX bltFxCopy = {};
+	LPDDBLTFX lpProxyBltFx = lpDDBltFx;
+	if (lpDDBltFx != NULL)
+	{
+		bltFxCopy = *lpDDBltFx;
+		bltFxCopy.lpDDSZBufferDest = reinterpret_cast<LPDIRECTDRAWSURFACE>(CDirectDrawSurface7::classToInterfacePointer(reinterpret_cast<LPDIRECTDRAWSURFACE7>(bltFxCopy.lpDDSZBufferDest)));
+		bltFxCopy.lpDDSZBufferSrc = reinterpret_cast<LPDIRECTDRAWSURFACE>(CDirectDrawSurface7::classToInterfacePointer(reinterpret_cast<LPDIRECTDRAWSURFACE7>(bltFxCopy.lpDDSZBufferSrc)));
+		bltFxCopy.lpDDSAlphaDest = reinterpret_cast<LPDIRECTDRAWSURFACE>(CDirectDrawSurface7::classToInterfacePointer(reinterpret_cast<LPDIRECTDRAWSURFACE7>(bltFxCopy.lpDDSAlphaDest)));
+		bltFxCopy.lpDDSAlphaSrc = reinterpret_cast<LPDIRECTDRAWSURFACE>(CDirectDrawSurface7::classToInterfacePointer(reinterpret_cast<LPDIRECTDRAWSURFACE7>(bltFxCopy.lpDDSAlphaSrc)));
+		bltFxCopy.lpDDSPattern = reinterpret_cast<LPDIRECTDRAWSURFACE>(CDirectDrawSurface7::classToInterfacePointer(reinterpret_cast<LPDIRECTDRAWSURFACE7>(bltFxCopy.lpDDSPattern)));
+		lpProxyBltFx = &bltFxCopy;
+	}
+
+	hResult = DDrawCallMethod(Blt)(lpDestRect, lpDDSrcSurface, lpSrcRect, dwFlags, lpProxyBltFx);
 #else
 
 	acquireAccess();
@@ -956,9 +974,46 @@ HRESULT STDCALL CDirectDrawSurface7::BltBatch(LPDDBLTBATCH lpDDBltBatch, DWORD d
 	HRESULT hResult;
 
 #if DDRAW_PROXY
-	lpDDBltBatch->lpDDSSrc = reinterpret_cast<LPDIRECTDRAWSURFACE>(classToInterfacePointer(reinterpret_cast<LPDIRECTDRAWSURFACE7>(lpDDBltBatch->lpDDSSrc)));
+	if (lpDDBltBatch != NULL && dwCount > 0)
+	{
+		LPDDBLTBATCH localBatch = (LPDDBLTBATCH)malloc(dwCount * sizeof(DDBLTBATCH));
+		LPDDBLTFX localFx = (LPDDBLTFX)malloc(dwCount * sizeof(DDBLTFX));
+		if (localBatch == NULL || localFx == NULL)
+		{
+			free(localBatch);
+			free(localFx);
+			hResult = DDERR_OUTOFMEMORY;
+		}
+		else
+		{
+			for (DWORD i = 0; i < dwCount; i++)
+			{
+				localBatch[i] = lpDDBltBatch[i];
+				localBatch[i].lpDDSSrc = reinterpret_cast<LPDIRECTDRAWSURFACE>(CDirectDrawSurface7::classToInterfacePointer(reinterpret_cast<LPDIRECTDRAWSURFACE7>(localBatch[i].lpDDSSrc)));
 
-	hResult = DDrawCallMethod(BltBatch)(lpDDBltBatch, dwCount, dwFlags);
+				if (localBatch[i].lpDDBltFx != NULL)
+				{
+					localFx[i] = *localBatch[i].lpDDBltFx;
+					localFx[i].lpDDSZBufferDest = reinterpret_cast<LPDIRECTDRAWSURFACE>(CDirectDrawSurface7::classToInterfacePointer(reinterpret_cast<LPDIRECTDRAWSURFACE7>(localFx[i].lpDDSZBufferDest)));
+					localFx[i].lpDDSZBufferSrc = reinterpret_cast<LPDIRECTDRAWSURFACE>(CDirectDrawSurface7::classToInterfacePointer(reinterpret_cast<LPDIRECTDRAWSURFACE7>(localFx[i].lpDDSZBufferSrc)));
+					localFx[i].lpDDSAlphaDest = reinterpret_cast<LPDIRECTDRAWSURFACE>(CDirectDrawSurface7::classToInterfacePointer(reinterpret_cast<LPDIRECTDRAWSURFACE7>(localFx[i].lpDDSAlphaDest)));
+					localFx[i].lpDDSAlphaSrc = reinterpret_cast<LPDIRECTDRAWSURFACE>(CDirectDrawSurface7::classToInterfacePointer(reinterpret_cast<LPDIRECTDRAWSURFACE7>(localFx[i].lpDDSAlphaSrc)));
+					localFx[i].lpDDSPattern = reinterpret_cast<LPDIRECTDRAWSURFACE>(CDirectDrawSurface7::classToInterfacePointer(reinterpret_cast<LPDIRECTDRAWSURFACE7>(localFx[i].lpDDSPattern)));
+					localBatch[i].lpDDBltFx = &localFx[i];
+				}
+				else localBatch[i].lpDDBltFx = NULL;
+			}
+
+			hResult = DDrawCallMethod(BltBatch)(localBatch, dwCount, dwFlags);
+
+			free(localBatch);
+			free(localFx);
+		}
+	}
+	else
+	{
+		hResult = DDrawCallMethod(BltBatch)(lpDDBltBatch, dwCount, dwFlags);
+	}
 #else
 	hResult = DDERR_UNSUPPORTED;
 #endif // DDRAW_PROXY
@@ -1862,7 +1917,17 @@ HRESULT STDCALL CDirectDrawSurface7::UpdateOverlay(LPRECT lpSrcRect, LPDIRECTDRA
 #if DDRAW_PROXY
 	lpDDDestSurface = CDirectDrawSurface7::classToInterfacePointer(lpDDDestSurface);
 
-	hResult = DDrawCallMethod(UpdateOverlay)(lpSrcRect, lpDDDestSurface, lpDestRect, dwFlags, lpDDOverlayFx);
+	DDOVERLAYFX overlayFxCopy = {};
+	LPDDOVERLAYFX lpProxyOverlayFx = lpDDOverlayFx;
+	if (lpDDOverlayFx != NULL)
+	{
+		overlayFxCopy = *lpDDOverlayFx;
+		overlayFxCopy.lpDDSAlphaDest = reinterpret_cast<LPDIRECTDRAWSURFACE>(CDirectDrawSurface7::classToInterfacePointer(reinterpret_cast<LPDIRECTDRAWSURFACE7>(overlayFxCopy.lpDDSAlphaDest)));
+		overlayFxCopy.lpDDSAlphaSrc = reinterpret_cast<LPDIRECTDRAWSURFACE>(CDirectDrawSurface7::classToInterfacePointer(reinterpret_cast<LPDIRECTDRAWSURFACE7>(overlayFxCopy.lpDDSAlphaSrc)));
+		lpProxyOverlayFx = &overlayFxCopy;
+	}
+
+	hResult = DDrawCallMethod(UpdateOverlay)(lpSrcRect, lpDDDestSurface, lpDestRect, dwFlags, lpProxyOverlayFx);
 #else
 	hResult = DDERR_UNSUPPORTED;
 #endif // DDRAW_PROXY
@@ -3897,6 +3962,37 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 
 	m_directDraw->acquireRenderDevice();
 
+	// A blit into the target texture must not sample that texture while it is
+	// attached to the draw framebuffer. Copy it first for self-blits and for
+	// destination color-key blits, which sample the old destination.
+	GLuint tempCopyTextureId = 0;
+	if ((!targetIsFront) && (sourceSurface != NULL) && ((sourceSurface == this) || (lpDDDestColorKey != NULL)))
+	{
+		glGenTextures(1, &tempCopyTextureId); DDrawGLCheckError();
+		if (tempCopyTextureId != 0)
+		{
+			glBindTexture(GL_TEXTURE_2D, tempCopyTextureId); DDrawGLCheckError();
+
+			const GLenum minFilter = (config.graphics.rendering.texture.minFilter == 0) ? GL_NEAREST : GL_LINEAR;
+			const GLenum magFilter = (config.graphics.rendering.texture.magFilter == 0) ? GL_NEAREST : GL_LINEAR;
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter); DDrawGLCheckError();
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter); DDrawGLCheckError();
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); DDrawGLCheckError();
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE); DDrawGLCheckError();
+
+			glTexImage2D(GL_TEXTURE_2D, 0, targetFramebuffer->glTextureInternalFormat,
+				targetWidth, targetHeight, 0, targetFramebuffer->glTextureFormat, targetFramebuffer->glTextureType, NULL); DDrawGLCheckError();
+
+			glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, targetFramebuffer->glFramebufferId); DDrawGLCheckError();
+			glReadBuffer(GL_COLOR_ATTACHMENT0_EXT);
+			glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, targetWidth, targetHeight); DDrawGLCheckError();
+			glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0); DDrawGLCheckError();
+			glReadBuffer(GL_BACK);
+
+			glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
+		}
+	}
+
 	glPushAttrib(GL_COLOR_BUFFER_BIT | GL_PIXEL_MODE_BIT | GL_VIEWPORT_BIT | GL_ENABLE_BIT); DDrawGLCheckError();
 	
 	if (!targetIsFront)
@@ -3952,6 +4048,8 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 
 		Framebuffer* sourceFramebuffer = sourceSurface->getCurrentFramebuffer();
 		GLuint sourceTextureId = sourceFramebuffer->glTextureId;
+		if ((tempCopyTextureId != 0) && (sourceSurface == this))
+			sourceTextureId = tempCopyTextureId;
 
 		CDirectDrawPalette* sourcePalette = sourceSurface->isPalettized() ? sourceSurface->m_palette : NULL;
 		GLuint sourcePaletteId = (sourcePalette != NULL) ? sourcePalette->m_glTextureId : 0;
@@ -3969,6 +4067,8 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		if (lpDDDestColorKey != NULL)
 		{
 			targetShaderFlags |= FlagDestKey;
+			if (tempCopyTextureId != 0)
+				targetTextureId = tempCopyTextureId;
 		}
 		else targetTextureId = 0; // Avoid sampling the render target (feedback loop).
 
@@ -4250,7 +4350,12 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 			shaderBank->releaseAccess();
 		}
 	} // sourceSurface != NULL
-	
+
+	if (tempCopyTextureId != 0)
+	{
+		glDeleteTextures(1, &tempCopyTextureId); DDrawGLCheckError();
+	}
+	 
 	if (!targetIsFront)
 	{
 		glMatrixMode(GL_PROJECTION); DDrawGLCheckError();

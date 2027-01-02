@@ -29,8 +29,10 @@ public:
 	HRESULT STDCALL GetEntries(DWORD dwFlags, DWORD dwBase, DWORD dwNumEntries, LPPALETTEENTRY lpEntries);
 
 	// Accessors for the D3D9 render path.
+#if !DDRAW_PROXY
 	LPPALETTEENTRY getEntriesPointer() const { return m_lpEntries; }
 	DWORD getEntryCount() const { return dwEntryCount; }
+#endif // !DDRAW_PROXY
 	HRESULT STDCALL Initialize(LPDIRECTDRAW lpDD, DWORD dwFlags, LPPALETTEENTRY lpDDColorTable);
 	HRESULT STDCALL SetEntries(DWORD dwFlags, DWORD dwStartingEntry, DWORD dwCount, LPPALETTEENTRY lpEntries);
 

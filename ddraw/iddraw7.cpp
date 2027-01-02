@@ -63,6 +63,7 @@ CDirectDraw7::CDirectDraw7(CDDrawBaseClass* parentObject)
 
 #if DDRAW_PROXY
 	m_iddraw7 = lpDirectDraw;
+	m_parentObject = parentObject;
 #else
 
 	assert(m_instance == NULL); // Only one instance per process is allowed
@@ -100,7 +101,9 @@ CDirectDraw7::CDirectDraw7(CDDrawBaseClass* parentObject)
 CDirectDraw7::~CDirectDraw7(Void)
 {
 	DDrawDebugLog("~CDirectDraw7 entry this=%p", this);
+#if !DDRAW_PROXY
 	m_destroying = TRUE;
+#endif // !DDRAW_PROXY
 	DDrawTypeIDestructorProlog(IDirectDraw7);
 
 #if DDRAW_PROXY

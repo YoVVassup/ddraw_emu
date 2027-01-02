@@ -188,8 +188,8 @@ namespace DirectDraw
 		do { if (DxEmu::isDebugEnabled()) DxEmu::debugLog("DirectDraw", "<<< %s hr=0x%.8X", __FUNCTION__, static_cast<unsigned>(Result)); return (Result); } while (0)
 
 #if DDRAW_PROXY
-	#define DDrawFunctionProlog(...) DxEmuFunctionProlog(DirectDraw, __VA_ARGS__) \
-		if (g_hDirectDraw == NULL) InitializeDirectDrawLibrary();
+	#define DDrawFunctionProlog(...) DxEmuFunctionProlog(DirectDraw, __VA_ARGS__); \
+		if (g_hDirectDraw == NULL) InitializeDirectDrawLibrary()
 #else
 	#define DDrawFunctionProlog(...) DxEmuFunctionProlog(DirectDraw, __VA_ARGS__)
 #endif // DDRAW_PROXY

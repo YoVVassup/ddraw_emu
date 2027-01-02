@@ -11,6 +11,9 @@ project(ddraw_emu LANGUAGES C CXX RC)
 # Backend selector. OFF = OpenGL (default), ON = Direct3D 9.
 option(DDRAW_DIRECT3D "Build the Direct3D 9 backend instead of OpenGL" OFF)
 
+# Proxy mode wraps the system ddraw.dll instead of emulating it.
+option(DDRAW_PROXY "Build the DirectDraw proxy wrapper" OFF)
+
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(FATAL_ERROR
         "ddraw.dll must be 32-bit. Use a 32-bit (i686) MinGW toolchain, "
@@ -103,6 +106,7 @@ target_compile_definitions(ddraw_emu PRIVATE
     $<$<CONFIG:Debug>:DXEMU_DEBUG=1>
     $<$<CONFIG:Release>:NDEBUG>
     $<$<BOOL:${DDRAW_DIRECT3D}>:DDRAW_DIRECT3D=1>
+    $<$<BOOL:${DDRAW_PROXY}>:DDRAW_PROXY=1>
 )
 
 target_link_libraries(ddraw_emu PRIVATE
@@ -168,7 +172,7 @@ enable_testing()
 add_executable(ddraw_smoke_test tests/smoke_test.cpp)
 add_dependencies(ddraw_smoke_test ddraw_emu)
 target_include_directories(ddraw_smoke_test PRIVATE "${CMAKE_SOURCE_DIR}/3rdparty")
-target_compile_definitions(ddraw_smoke_test PRIVATE WIN32 _WINDOWS _CRT_SECURE_NO_WARNINGS WIN32_WINNT=0x0601 $<$<BOOL:${DDRAW_DIRECT3D}>:DDRAW_SMOKE_TEST_D3D9=1>)
+target_compile_definitions(ddraw_smoke_test PRIVATE WIN32 _WINDOWS _CRT_SECURE_NO_WARNINGS WIN32_WINNT=0x0601 $<$<BOOL:${DDRAW_DIRECT3D}>:DDRAW_SMOKE_TEST_D3D9=1> $<$<BOOL:${DDRAW_PROXY}>:DDRAW_PROXY=1>)
 target_link_libraries(ddraw_smoke_test PRIVATE dxguid)
 
 if(MINGW)

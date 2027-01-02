@@ -3870,6 +3870,40 @@ static int testSurfaceSelfBlit(HMODULE hModule)
         if (!smokeExpectPixel(surface, 32, 3, 3, 0x00010303, "SelfBlit source last")) break;
         if (!smokeExpectPixel(surface, 32, 7, 0, 0x00010700, "SelfBlit untouched")) break;
 
+        // Overlapping self-blit must read the original pixels, not already written ones.
+        if (!smokeFillSurface(surface, 32, 0x00112233)) break;
+        if (!smokeWritePixel(surface, 0, 0, 32, 0x00000001)) break;
+        if (!smokeWritePixel(surface, 1, 0, 32, 0x00000002)) break;
+        if (!smokeWritePixel(surface, 0, 1, 32, 0x00000005)) break;
+        if (!smokeWritePixel(surface, 1, 1, 32, 0x00000006)) break;
+        if (!smokeWritePixel(surface, 3, 3, 32, 0x0000000F)) break;
+
+        RECT overlapSrc = { 0, 0, 4, 4 };
+        RECT overlapDst = { 1, 1, 5, 5 };
+        if (surface->Blt(&overlapDst, surface, &overlapSrc, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(surface, 32, 1, 1, 0x00000001, "SelfOverlap first")) break;
+        if (!smokeExpectPixel(surface, 32, 2, 2, 0x00000006, "SelfOverlap diagonal")) break;
+        if (!smokeExpectPixel(surface, 32, 4, 4, 0x0000000F, "SelfOverlap last")) break;
+        if (!smokeExpectPixel(surface, 32, 0, 0, 0x00000001, "SelfOverlap source")) break;
+        if (!smokeExpectPixel(surface, 32, 5, 5, 0x00112233, "SelfOverlap outside")) break;
+
+        // Destination color-key self-blit must test the old destination pixels.
+        DDCOLORKEY destKey = {};
+        destKey.dwColorSpaceLowValue = 0x000000AA;
+        destKey.dwColorSpaceHighValue = 0x000000AA;
+        if (surface->SetColorKey(DDCKEY_DESTBLT, &destKey) != DD_OK) break;
+        if (!smokeFillSurface(surface, 32, 0x00000010)) break;
+        if (!smokeWritePixel(surface, 0, 0, 32, 0x00000055)) break;
+        if (!smokeWritePixel(surface, 1, 1, 32, 0x000000AA)) break;
+        if (!smokeWritePixel(surface, 2, 2, 32, 0x00000099)) break;
+        if (!smokeWritePixel(surface, 3, 3, 32, 0x000000CC)) break;
+        if (surface->Blt(&overlapDst, surface, &overlapSrc, DDBLT_WAIT | DDBLT_KEYDEST, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(surface, 32, 1, 1, 0x000000AA, "SelfDestKey preserved")) break;
+        if (!smokeExpectPixel(surface, 32, 2, 2, 0x000000AA, "SelfDestKey copied")) break;
+        if (!smokeExpectPixel(surface, 32, 3, 3, 0x00000099, "SelfDestKey overwritten")) break;
+        if (!smokeExpectPixel(surface, 32, 4, 4, 0x000000CC, "SelfDestKey last")) break;
+        if (!smokeExpectPixel(surface, 32, 0, 0, 0x00000055, "SelfDestKey source")) break;
+
         if (surface->Release() != 0) break;
         surface = NULL;
         if (dd7->Release() != 0) break;
@@ -7011,6 +7045,83 @@ static int testInputForwardingAndCursor(HMODULE hModule)
     return exitCode;
 }
 
+#ifdef DDRAW_PROXY
+static int testProxyBltBatch(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    HWND hWnd = GetDesktopWindow();
+    if (hWnd == NULL) return 1;
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+        desc.dwWidth = 8; desc.dwHeight = 8;
+        desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        HRESULT cr = dd7->CreateSurface(&desc, &src, NULL);
+        if (FAILED(cr) || src == NULL) break;
+        cr = dd7->CreateSurface(&desc, &dst, NULL);
+        if (FAILED(cr) || dst == NULL) break;
+
+        RECT srcRect = { 0, 0, 8, 8 };
+        RECT dstRect = { 0, 0, 8, 8 };
+
+        DDBLTFX fx = {};
+        fx.dwSize = sizeof(fx);
+        DDBLTFX originalFx = fx;
+
+        if (dst->Blt(&dstRect, src, &srcRect, DDBLT_WAIT, &fx) == DDERR_INVALIDPARAMS)
+            break;
+        if (memcmp(&fx, &originalFx, sizeof(fx)) != 0)
+            break;
+
+        DDBLTBATCH batch = {};
+        batch.lprDest = &dstRect;
+        batch.lpDDSSrc = reinterpret_cast<LPDIRECTDRAWSURFACE>(src);
+        batch.lprSrc = &srcRect;
+        batch.dwFlags = DDBLT_WAIT;
+        batch.lpDDBltFx = &fx;
+
+        LPDIRECTDRAWSURFACE7 srcBefore = reinterpret_cast<LPDIRECTDRAWSURFACE7>(batch.lpDDSSrc);
+        LPDDBLTFX fxBef = batch.lpDDBltFx;
+
+        dst->BltBatch(&batch, 1, 0);
+
+        if (reinterpret_cast<LPDIRECTDRAWSURFACE7>(batch.lpDDSSrc) != srcBefore)
+            break;
+        if (batch.lpDDBltFx != fxBef)
+            break;
+
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (dst != NULL) dst->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    return exitCode;
+}
+#endif
+
 int main(int argc, char** argv)
 {
     if ((argc >= 2) && (strcmp(argv[1], "--window-cover-helper") == 0))
@@ -7048,6 +7159,13 @@ int main(int argc, char** argv)
         }
     }
 
+#ifdef DDRAW_PROXY
+    fprintf(stderr, "ProxyBltBatch\n"); fflush(stderr);
+    if (testProxyBltBatch(hModule) != 0) { fprintf(stderr, "FAIL ProxyBltBatch\n"); return 1; }
+    fprintf(stderr, "PASS: smoke tests passed\n");
+    FreeLibrary(hModule);
+    return 0;
+#endif
     fprintf(stderr, "PaletteSurfaceAttachment\n"); fflush(stderr);
     if (testPaletteSurfaceAttachment(hModule) != 0) { fprintf(stderr, "FAIL PaletteSurfaceAttachment\n"); return 1; }
     fprintf(stderr, "ClipperSurfaceAttachment\n"); fflush(stderr);
@@ -7155,6 +7273,10 @@ int main(int argc, char** argv)
     if (testCreateSurfaceInvalidParams(hModule) != 0) { fprintf(stderr, "FAIL CreateSurfaceInvalidParams\n"); return 1; }
     fprintf(stderr, "InputForwardingAndCursor\n"); fflush(stderr);
     if (testInputForwardingAndCursor(hModule) != 0) { fprintf(stderr, "FAIL InputForwardingAndCursor\n"); return 1; }
+#ifdef DDRAW_PROXY
+    fprintf(stderr, "ProxyBltBatch\n"); fflush(stderr);
+    if (testProxyBltBatch(hModule) != 0) { fprintf(stderr, "FAIL ProxyBltBatch\n"); return 1; }
+#endif
     fprintf(stderr, "PASS: smoke tests passed\n");
     FreeLibrary(hModule);
     return 0;

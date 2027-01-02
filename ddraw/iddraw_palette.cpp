@@ -328,6 +328,7 @@ HRESULT STDCALL CDirectDrawPalette::SetEntries(DWORD dwFlags, DWORD dwStartingEn
 	DDrawMethodEpilog(hResult);
 }
 
+#if !DDRAW_PROXY
 void CDirectDrawPalette::addAttachment(BOOL primary)
 {
 	if (primary)
@@ -341,4 +342,5 @@ void CDirectDrawPalette::removeAttachment(BOOL primary)
 		InterlockedDecrement(&m_primaryAttachmentCount);
 	decreaseReference();
 }
+#endif // !DDRAW_PROXY
 
