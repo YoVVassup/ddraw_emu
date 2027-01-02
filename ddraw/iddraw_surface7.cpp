@@ -4137,51 +4137,46 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 				const DWORD dwColorLow = lpDDColorKey->dwColorSpaceLowValue;
 				const DWORD dwColorHigh = lpDDColorKey->dwColorSpaceHighValue;
 
-				DWORD maskTotal = 0;
+				DWORD masks[4];
 				if (surface->isPalettized())
-					maskTotal = 0x000000FF;
+				{
+					masks[0] = 0; masks[1] = 0; masks[2] = 0; masks[3] = 0x000000FF;
+				}
 				else
 				{
 					const DDPIXELFORMAT& pf = surface->m_ddSurfaceDesc2.ddpfPixelFormat;
-					maskTotal = pf.dwRBitMask | pf.dwGBitMask | pf.dwBBitMask | ((i == 1) ? pf.dwRGBAlphaBitMask : 0);
+					masks[0] = pf.dwRBitMask;
+					masks[1] = pf.dwGBitMask;
+					masks[2] = pf.dwBBitMask;
+					masks[3] = (i == 1) ? pf.dwRGBAlphaBitMask : 0;
 				}
 
-				// packed low
-				{
-					const GLProgram::LocationType location = shaderInfo->getUniformLocation(colorKeyPackedLowNameList[i]);
-					if (location != GLProgram::InvalidLocation)
-						shaderProgram->setUniform1i(location, (GLProgram::Param1i)(dwColorLow & maskTotal));
-				}
+				DWORD maskTotal = masks[0] | masks[1] | masks[2] | masks[3];
 
-				// packed high
+				// packed low/high
 				{
-					const GLProgram::LocationType location = shaderInfo->getUniformLocation(colorKeyPackedHighNameList[i]);
-					if (location != GLProgram::InvalidLocation)
-						shaderProgram->setUniform1i(location, (GLProgram::Param1i)(dwColorHigh & maskTotal));
+					const GLProgram::LocationType lowLocation = shaderInfo->getUniformLocation(colorKeyPackedLowNameList[i]);
+					if (lowLocation != GLProgram::InvalidLocation)
+						shaderProgram->setUniform1i(lowLocation, (GLProgram::Param1i)(dwColorLow & maskTotal));
+				}
+				{
+					const GLProgram::LocationType highLocation = shaderInfo->getUniformLocation(colorKeyPackedHighNameList[i]);
+					if (highLocation != GLProgram::InvalidLocation)
+						shaderProgram->setUniform1i(highLocation, (GLProgram::Param1i)(dwColorHigh & maskTotal));
 				}
 
 				// range and scale
 				{
 					GLProgram::Param4i rangeKey = {};
 					GLProgram::Param4i scaleKey = {};
-					if (surface->isPalettized())
+					for (int c = 0; c < 4; c++)
 					{
-						rangeKey.v[3] = 0x000000FF;
-						scaleKey.v[3] = 1;
-					}
-					else
-					{
-						const DDPIXELFORMAT& pf = surface->m_ddSurfaceDesc2.ddpfPixelFormat;
-						DWORD masks[4] = {pf.dwRBitMask, pf.dwGBitMask, pf.dwBBitMask, (i == 1) ? pf.dwRGBAlphaBitMask : 0};
-						for (int c = 0; c < 4; c++)
-						{
-							DWORD m = masks[c];
-							if (m == 0) { rangeKey.v[c] = 0; scaleKey.v[c] = 0; continue; }
-							DWORD shift = 0; DWORD mm = m;
-							while ((mm & 1) == 0) { mm >>= 1; shift++; }
-							rangeKey.v[c] = (GLProgram::Param1i)(m >> shift);
-							scaleKey.v[c] = (GLProgram::Param1i)(1 << shift);
-						}
+						DWORD m = masks[c];
+						if (m == 0) { rangeKey.v[c] = 0; scaleKey.v[c] = 0; continue; }
+						DWORD shift = 0; DWORD mm = m;
+						while ((mm & 1) == 0) { mm >>= 1; shift++; }
+						rangeKey.v[c] = (GLProgram::Param1i)(m >> shift);
+						scaleKey.v[c] = (GLProgram::Param1i)(1 << shift);
 					}
 
 					const GLProgram::LocationType rangeLocation = shaderInfo->getUniformLocation(colorKeyRangeNameList[i]);
