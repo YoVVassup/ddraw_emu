@@ -4894,6 +4894,65 @@ static int testBltNullRects(HMODULE hModule)
     return exitCode;
 }
 
+static int testBltOverlapReverse(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeBltOverlapReverseWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surface = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        surface = smokeCreateSurface(dd7, 8, 8, 32);
+        if (surface == NULL) break;
+
+        if (!smokeFillSurface(surface, 32, 0x00112233)) break;
+        for (DWORD y = 1; y < 5; y++)
+            for (DWORD x = 1; x < 5; x++)
+                if (!smokeWritePixel(surface, x, y, 32, 0x00000010 + (x - 1) + (y - 1) * 4)) break;
+
+        RECT srcRect = { 1, 1, 5, 5 };
+        RECT dstRect = { 0, 0, 4, 4 };
+        if (surface->Blt(&dstRect, surface, &srcRect, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(surface, 32, 0, 0, 0x00000010, "OverlapReverse first")) break;
+        if (!smokeExpectPixel(surface, 32, 3, 3, 0x0000001F, "OverlapReverse last")) break;
+        if (!smokeExpectPixel(surface, 32, 4, 4, 0x0000001F, "OverlapReverse source tail")) break;
+        if (!smokeExpectPixel(surface, 32, 7, 7, 0x00112233, "OverlapReverse outside")) break;
+
+        if (surface->Release() != 0) break;
+        surface = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (surface != NULL) surface->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
 static int testBlitRectClipping(HMODULE hModule)
 {
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
@@ -7305,6 +7364,8 @@ int main(int argc, char** argv)
     if (testBlitRectClipping(hModule) != 0) { fprintf(stderr, "FAIL BlitRectClipping\n"); return 1; }
     fprintf(stderr, "BltNullRects\n"); fflush(stderr);
     if (testBltNullRects(hModule) != 0) { fprintf(stderr, "FAIL BltNullRects\n"); return 1; }
+    fprintf(stderr, "BltOverlapReverse\n"); fflush(stderr);
+    if (testBltOverlapReverse(hModule) != 0) { fprintf(stderr, "FAIL BltOverlapReverse\n"); return 1; }
     fprintf(stderr, "BlitClipper\n"); fflush(stderr);
     if (testBlitClipper(hModule) != 0) { fprintf(stderr, "FAIL BlitClipper\n"); return 1; }
     fprintf(stderr, "WindowClipperPrimary\n"); fflush(stderr);
