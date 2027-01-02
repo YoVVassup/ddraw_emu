@@ -7451,7 +7451,6 @@ static int testClipListFallback(HMODULE hModule)
 
 typedef void (WINAPI *SetFailDIBSectionProc)(BOOL);
 typedef void (WINAPI *DetachSurfacePixelsProc)(LPDIRECTDRAWSURFACE7);
-typedef DWORD (WINAPI *DDrawEmuTestGetWindowPixelProc)(HWND);
 
 static int testDIBSectionFailure(HMODULE hModule)
 {
@@ -8054,15 +8053,6 @@ static int testPalettizedPrimaryPaletteChange(HMODULE hModule)
         if (!smokeFillSurface(dst, 32, 0)) break;
         if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
         if (!smokeExpectPixel(dst, 32, 0, 0, 0x00FF0000, "PaletteChange red before")) break;
-        {
-            DDrawEmuTestGetWindowPixelProc getWindowPixel = (DDrawEmuTestGetWindowPixelProc)GetProcAddress(hModule, "DDrawEmuTestGetWindowPixel");
-            if (getWindowPixel != NULL)
-            {
-                DWORD screenPixel = getWindowPixel(hWnd);
-                fprintf(stderr, "PaletteChange screen pixel=%06X", (unsigned)screenPixel);
-                fputc(10, stderr); fflush(stderr);
-            }
-        }
 
         PALETTEENTRY changed = {};
         changed.peGreen = 255;
