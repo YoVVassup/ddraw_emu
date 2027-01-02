@@ -365,3 +365,4 @@ void CDirectDrawPalette::removeAttachment(BOOL primary)
 }
 #endif // !DDRAW_PROXY
 
+
