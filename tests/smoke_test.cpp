@@ -5183,6 +5183,27 @@ static int runWindowCoverHelper(int argc, char** argv)
     return exitCode;
 }
 
+static int smokeExpectClipListChanged(IDirectDrawClipper* clipper, BOOL expected, const char* label)
+{
+    BOOL changed = expected ? FALSE : TRUE;
+    HRESULT hr = clipper->IsClipListChanged(&changed);
+    if (hr != DD_OK || changed != expected)
+    {
+        fprintf(stderr, "FAIL %s: IsClipListChanged hr=0x%08lx changed=%d expected=%d\n",
+            label, static_cast<unsigned long>(hr), changed ? 1 : 0, expected ? 1 : 0);
+        return 0;
+    }
+    return 1;
+}
+
+static int smokeExpectClipListChangeAndClear(IDirectDrawClipper* clipper, const char* label)
+{
+    char clearLabel[128];
+    if (!smokeExpectClipListChanged(clipper, TRUE, label)) return 0;
+    snprintf(clearLabel, sizeof(clearLabel), "%s cleared", label);
+    return smokeExpectClipListChanged(clipper, FALSE, clearLabel);
+}
+
 static int testWindowClipperOccluded(HMODULE hModule)
 {
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
@@ -5262,9 +5283,29 @@ static int testWindowClipperOccluded(HMODULE hModule)
         if (!smokeExpectPixel(primary, 32, 0, 0, 0x00AABBCC, "Occluded fill outside cover")) break;
         if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "Occluded fill under cover")) break;
 
+        BOOL initialChanged = FALSE;
+        if (clipper->IsClipListChanged(&initialChanged) != DD_OK) break;
+        if (!smokeExpectClipListChanged(clipper, FALSE, "Occluded initial changed cleared")) break;
+
+        // Move the cover away and back over the game window.
+        ::SetWindowPos(hCover, NULL, origin.x + 100, origin.y + 100, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!smokeExpectClipListChangeAndClear(clipper, "Cover moved away")) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00112233, "Cover away area visible")) break;
+
+        ::SetWindowPos(hCover, NULL, origin.x + 8, origin.y + 8, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!smokeExpectClipListChangeAndClear(clipper, "Cover moved over")) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "Cover over area hidden")) break;
+
         // Move the cover window and check that the clip region follows it.
         ::SetWindowPos(hCover, NULL, origin.x + 16, origin.y + 16, 0, 0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!smokeExpectClipListChangeAndClear(clipper, "Cover moved")) break;
         if (!smokeFillSurface(primary, 32, 0x00445566)) break;
         if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
         if (!smokeExpectPixel(primary, 32, 12, 12, 0x00112233, "Moved cover old area visible")) break;
@@ -5272,6 +5313,7 @@ static int testWindowClipperOccluded(HMODULE hModule)
 
         // Hiding the cover restores clipping on the next blit.
         ::ShowWindow(hCover, SW_HIDE);
+        if (!smokeExpectClipListChangeAndClear(clipper, "Cover hidden")) break;
         if (!smokeFillSurface(primary, 32, 0x00445566)) break;
         if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
         if (!smokeExpectPixel(primary, 32, 12, 12, 0x00112233, "Hidden cover old area visible")) break;
@@ -5281,12 +5323,14 @@ static int testWindowClipperOccluded(HMODULE hModule)
         ::ShowWindow(hCover, SW_SHOWNOACTIVATE);
         ::SetWindowPos(hCover, HWND_TOPMOST, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (!smokeExpectClipListChangeAndClear(clipper, "Cover shown")) break;
         if (!smokeFillSurface(primary, 32, 0x00445566)) break;
         if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
         if (!smokeExpectPixel(primary, 32, 20, 20, 0x00445566, "Shown cover new area hidden")) break;
 
         DestroyWindow(hCover);
         hCover = NULL;
+        if (!smokeExpectClipListChangeAndClear(clipper, "Cover destroyed")) break;
         if (!smokeFillSurface(primary, 32, 0x00445566)) break;
         if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
         if (!smokeExpectPixel(primary, 32, 20, 20, 0x00112233, "Destroyed cover new area visible")) break;
@@ -5385,6 +5429,7 @@ static int testWindowClipperOccluded(HMODULE hModule)
         }
         ::SetWindowPos(hRemoteCover, HWND_TOPMOST, origin.x + 8, origin.y + 8, 16, 16,
             SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        if (!smokeExpectClipListChangeAndClear(clipper, "Cross-process cover")) break;
 
         if (!smokeFillSurface(src, 32, 0x00112233)) break;
         if (!smokeFillSurface(primary, 32, 0x00445566)) break;

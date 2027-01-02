@@ -55,5 +55,6 @@ private:
 	BOOL m_bChanged;
 	WINDOWPLACEMENT m_windowPlacement;
 	BOOL m_bWindowPlacementValid;
+	HRGN m_hLastWindowClipRgn;
 #endif // DDRAW_PROXY
 };

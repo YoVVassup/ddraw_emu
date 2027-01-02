@@ -10,6 +10,8 @@
 
 DDrawImplementPointerTables(LPDIRECTDRAWCLIPPER, CDirectDrawClipper, 128);
 
+static void setLastWindowClipRegion(HRGN& hTarget, HRGN hSource);
+
 #if !DDRAW_PROXY
 static volatile LONG g_failGetClipList = 0;
 static volatile LONG g_badClipListCount = 0;
@@ -42,6 +44,7 @@ CDirectDrawClipper::CDirectDrawClipper(CDirectDraw7* directDraw)
 	m_bChanged = FALSE;
 	std::memset(&m_windowPlacement, 0, sizeof(m_windowPlacement));
 	m_bWindowPlacementValid = FALSE;
+	m_hLastWindowClipRgn = NULL;
 
 	initializeInternal(reinterpret_cast<LPDIRECTDRAW>(directDraw), 0);
 #endif // DDRAW_PROXY
@@ -59,6 +62,7 @@ CDirectDrawClipper::~CDirectDrawClipper()
 		std::free(m_lpClipList);
 		m_lpClipList = NULL;
 	}
+	setLastWindowClipRegion(m_hLastWindowClipRgn, NULL);
 #endif // DDRAW_PROXY
 }
 
@@ -214,6 +218,44 @@ static HRGN createWindowClipRegion(HWND hWnd)
 	return hRgn;
 }
 
+static HRGN createWindowClipListRegion(HWND hWnd)
+{
+	HRGN hRgn = createWindowClipRegion(hWnd);
+	if (hRgn == NULL)
+		return NULL;
+
+	// DirectDraw clips to the visible part of the window client area (in screen
+	// coordinates), excluding visible child windows.
+	HWND hChild = ::GetWindow(hWnd, GW_CHILD);
+	while (hChild != NULL)
+	{
+		if (::IsWindowVisible(hChild))
+			subtractWindowFromRegion(hRgn, hChild);
+		hChild = ::GetWindow(hChild, GW_HWNDNEXT);
+	}
+	return hRgn;
+}
+
+static void setLastWindowClipRegion(HRGN& hTarget, HRGN hSource)
+{
+	if (hTarget != NULL)
+		::DeleteObject(hTarget);
+	hTarget = NULL;
+
+	if (hSource == NULL)
+		return;
+
+	HRGN hCopy = ::CreateRectRgn(0, 0, 0, 0);
+	if (hCopy == NULL)
+		return;
+	if (::CombineRgn(hCopy, hSource, NULL, RGN_COPY) == ERROR)
+	{
+		::DeleteObject(hCopy);
+		return;
+	}
+	hTarget = hCopy;
+}
+
 static BOOL getWindowPlacement(HWND hWnd, WINDOWPLACEMENT* placement)
 {
 	std::memset(placement, 0, sizeof(WINDOWPLACEMENT));
@@ -250,20 +292,7 @@ HRESULT STDCALL CDirectDrawClipper::GetClipList(LPRECT lpRect, LPRGNDATA lpClipL
 	}
 	else if (m_hWnd != NULL)
 	{
-		// DirectDraw clips to the visible part of the window client area (in screen
-		// coordinates), excluding visible child windows.
-		hRgn = createWindowClipRegion(m_hWnd);
-
-		if (hRgn != NULL)
-		{
-			HWND hChild = ::GetWindow(m_hWnd, GW_CHILD);
-			while (hChild != NULL)
-			{
-				if (::IsWindowVisible(hChild))
-					subtractWindowFromRegion(hRgn, hChild);
-				hChild = ::GetWindow(hChild, GW_HWNDNEXT);
-			}
-		}
+		hRgn = createWindowClipListRegion(m_hWnd);
 
 		// An empty region is returned as a clip list with a single empty rectangle:
 		// DirectDraw does not accept a clip list with 0 rectangles, and the empty
@@ -355,6 +384,8 @@ HRESULT STDCALL CDirectDrawClipper::GetClipList(LPRECT lpRect, LPRGNDATA lpClipL
 
 		if ((m_hWnd != NULL) && (m_lpClipList == NULL))
 		{
+			setLastWindowClipRegion(m_hLastWindowClipRgn, hRgn);
+
 			WINDOWPLACEMENT placement;
 			if (getWindowPlacement(m_hWnd, &placement))
 			{
@@ -435,14 +466,30 @@ HRESULT STDCALL CDirectDrawClipper::IsClipListChanged(BOOL FAR *lpbChanged)
 #else
 	if (lpbChanged != NULL)
 	{
-		if ((m_hWnd != NULL) && (m_lpClipList == NULL) && m_bWindowPlacementValid)
+		if ((m_hWnd != NULL) && (m_lpClipList == NULL))
 		{
-			WINDOWPLACEMENT placement;
-			if (getWindowPlacement(m_hWnd, &placement) &&
-				(std::memcmp(&placement, &m_windowPlacement, sizeof(WINDOWPLACEMENT)) != 0))
+			if (m_bWindowPlacementValid)
 			{
-				m_windowPlacement = placement;
-				m_bChanged = TRUE;
+				WINDOWPLACEMENT placement;
+				if (getWindowPlacement(m_hWnd, &placement) &&
+					(std::memcmp(&placement, &m_windowPlacement, sizeof(WINDOWPLACEMENT)) != 0))
+				{
+					m_windowPlacement = placement;
+					m_bChanged = TRUE;
+				}
+			}
+
+			HRGN hRgn = createWindowClipListRegion(m_hWnd);
+			if (hRgn != NULL)
+			{
+				const BOOL regionChanged = (m_hLastWindowClipRgn == NULL) ||
+					(::EqualRgn(m_hLastWindowClipRgn, hRgn) == FALSE);
+				if (regionChanged)
+				{
+					m_bChanged = TRUE;
+					setLastWindowClipRegion(m_hLastWindowClipRgn, hRgn);
+				}
+				::DeleteObject(hRgn);
 			}
 		}
 
@@ -542,6 +589,7 @@ HRESULT STDCALL CDirectDrawClipper::SetHWnd(DWORD dwFlags, HWND hWnd)
 		m_hWnd = hWnd;
 		m_bChanged = TRUE;
 		m_bWindowPlacementValid = getWindowPlacement(hWnd, &m_windowPlacement) ? TRUE : FALSE;
+		setLastWindowClipRegion(m_hLastWindowClipRgn, NULL);
 
 		// If a clip list was previously set explicitly, keep it; otherwise generate
 		// a single-rectangle list from the window on demand in GetClipList.
