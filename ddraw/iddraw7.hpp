@@ -273,6 +273,7 @@ private:
 		} frameRate;
 	} m_renderInfo; // for rendering thread
 
+public:
 	struct RenderDevice
 	{
 		static const Int32u PrimaryDeviceIndex = 1;
@@ -301,6 +302,8 @@ private:
 		BOOL bMultisample;
 	#endif // DDRAW_OPENGL
 	} m_renderDeviceList[1 + RenderDevice::SecondaryDeviceCount];
+
+private:
 
 	struct SurfaceList
 	{
