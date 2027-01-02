@@ -11,12 +11,12 @@ jobs:
     env:
       MSYSTEM: MINGW32
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: recursive
 
       - name: Cache MSYS2 packages
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: C:\msys64\var\cache\pacman\pkg
           key: msys2-mingw32-${{ hashFiles('.github/workflows/ci.yml') }}
@@ -24,6 +24,7 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: mingw32
+          suppress-deprecation-warnings: msystem-mingw32
           install: >-
             mingw-w64-i686-gcc
             mingw-w64-i686-cmake
@@ -36,7 +37,7 @@ jobs:
           ninja -C build/gl
 
       - name: Cache Mesa software OpenGL
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             mesa.7z
