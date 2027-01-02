@@ -321,14 +321,15 @@ HRESULT STDCALL CDirectDrawPalette::SetEntries(DWORD dwFlags, DWORD dwStartingEn
 			glBindTexture(GL_TEXTURE_2D, m_glTextureId); DDrawGLCheckError();
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 1); DDrawGLCheckError();
 
-			unsigned char* rgbData = new unsigned char[dwEntryCount * 3];
-			for (Int32u i = 0; i < dwEntryCount; i++)
+			// Batch the changed range instead of re-uploading all entries.
+			unsigned char* rgbData = new unsigned char[dwCount * 3];
+			for (DWORD i = 0; i < dwCount; i++)
 			{
-				rgbData[i * 3 + 0] = m_lpEntries[i].peRed;
-				rgbData[i * 3 + 1] = m_lpEntries[i].peGreen;
-				rgbData[i * 3 + 2] = m_lpEntries[i].peBlue;
+				rgbData[i * 3 + 0] = m_lpEntries[dwStartingEntry + i].peRed;
+				rgbData[i * 3 + 1] = m_lpEntries[dwStartingEntry + i].peGreen;
+				rgbData[i * 3 + 2] = m_lpEntries[dwStartingEntry + i].peBlue;
 			}
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, dwEntryCount, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, rgbData); DDrawGLCheckError();
+			glTexSubImage2D(GL_TEXTURE_2D, 0, dwStartingEntry, 0, dwCount, 1, GL_RGB, GL_UNSIGNED_BYTE, rgbData); DDrawGLCheckError();
 			delete[] rgbData;
 
 			glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
