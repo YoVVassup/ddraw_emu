@@ -12,6 +12,8 @@ jobs:
       MSYSTEM: MINGW32
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Cache MSYS2 packages
         uses: actions/cache@v4
