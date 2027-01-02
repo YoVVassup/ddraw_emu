@@ -1209,7 +1209,36 @@ HRESULT STDCALL CDirectDrawSurface7::Flip(LPDIRECTDRAWSURFACE7 lpDDSurfaceTarget
 
 	// Flip swaps buffers only; no pixels are copied, so no clipper applies.
 	acquireAccess();
-	
+
+	// Refuse to flip while any surface in the flipping chain is locked, so a
+	// retained Lock pointer is never invalidated by rotating storage.
+	if (isSurfaceLocked())
+	{
+		releaseAccess();
+		return DDERR_SURFACEBUSY;
+	}
+
+	CDirectDrawSurface7* lockCheck = m_backbuffer;
+	while (lockCheck != NULL)
+	{
+		if (lockCheck->isSurfaceLocked())
+		{
+			releaseAccess();
+			return DDERR_SURFACEBUSY;
+		}
+		lockCheck = lockCheck->m_backbuffer;
+	}
+
+	if (lpDDSurfaceTargetOverride != NULL)
+	{
+		CDirectDrawSurface7* overrideSurface = interfaceCast(lpDDSurfaceTargetOverride);
+		if (overrideSurface != NULL && overrideSurface->isSurfaceLocked())
+		{
+			releaseAccess();
+			return DDERR_SURFACEBUSY;
+		}
+	}
+
 	if (hasCaps(DDSCAPS_FLIP))
 	{
 		if (lpDDSurfaceTargetOverride != NULL)
