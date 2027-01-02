@@ -146,28 +146,24 @@ struct TopLevelClipContext
 	HRGN hRgn;
 };
 
-static BOOL CALLBACK subtractTopLevelWindowFromRegion(HWND hWnd, LPARAM lParam)
+static void subtractTopLevelWindowFromRegion(HWND hWnd, TopLevelClipContext* context)
 {
-	TopLevelClipContext* context = reinterpret_cast<TopLevelClipContext*>(lParam);
-	if (hWnd == context->hRoot)
-		return FALSE;
-
 	if (!::IsWindowVisible(hWnd) || ::IsIconic(hWnd))
-		return TRUE;
+		return;
 
 	// Transparent windows do not obscure lower windows. This skips our own
 	// render overlay, which is layered and has WS_EX_TRANSPARENT.
 	const LONG_PTR exStyle = ::GetWindowLongPtrA(hWnd, GWL_EXSTYLE);
 	if ((exStyle & WS_EX_TRANSPARENT) != 0)
-		return TRUE;
+		return;
 
 	RECT rcWindow = {0};
 	if (!::GetWindowRect(hWnd, &rcWindow))
-		return TRUE;
+		return;
 
 	HRGN hWindowRgn = ::CreateRectRgn(0, 0, 0, 0);
 	if (hWindowRgn == NULL)
-		return TRUE;
+		return;
 
 	if (::GetWindowRgn(hWnd, hWindowRgn) != ERROR)
 	{
@@ -180,7 +176,6 @@ static BOOL CALLBACK subtractTopLevelWindowFromRegion(HWND hWnd, LPARAM lParam)
 
 	::CombineRgn(context->hRgn, context->hRgn, hWindowRgn, RGN_DIFF);
 	::DeleteObject(hWindowRgn);
-	return TRUE;
 }
 
 static HRGN createWindowClipRegion(HWND hWnd)
@@ -213,7 +208,14 @@ static HRGN createWindowClipRegion(HWND hWnd)
 	context.hRoot = ::GetAncestor(hWnd, GA_ROOT);
 	context.hRgn = hRgn;
 	if (context.hRoot != NULL)
-		::EnumWindows(subtractTopLevelWindowFromRegion, reinterpret_cast<LPARAM>(&context));
+	{
+		for (HWND hEnum = ::GetTopWindow(NULL);
+			(hEnum != NULL) && (hEnum != context.hRoot);
+			hEnum = ::GetWindow(hEnum, GW_HWNDNEXT))
+		{
+			subtractTopLevelWindowFromRegion(hEnum, &context);
+		}
+	}
 
 	return hRgn;
 }
