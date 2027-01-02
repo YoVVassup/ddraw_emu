@@ -76,7 +76,6 @@ jobs:
         shell: msys2 {0}
         env:
           DDRAW_D3D9_REF: 1
-          CI: 1
         run: |
           build/d3d9/ddraw_smoke_test.exe "$(pwd)/bin/mingw/Release/ddraw.dll"
 
