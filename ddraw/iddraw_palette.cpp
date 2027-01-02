@@ -230,7 +230,7 @@ HRESULT STDCALL CDirectDrawPalette::GetCaps(LPDWORD lpdwCaps)
 	{
 		*lpdwCaps = m_dwCaps;
 
-		if (m_primaryAttachmentCount != 0)
+		if (InterlockedExchangeAdd(&m_primaryAttachmentCount, 0) != 0)
 			*lpdwCaps |= DDPCAPS_PRIMARYSURFACE;
 
 		*lpdwCaps |= DDPCAPS_VSYNC;
