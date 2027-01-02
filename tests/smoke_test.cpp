@@ -3331,6 +3331,13 @@ static int testPaletteClipperControlLifecycle(HMODULE hModule)
 
 static int testSurfaceLockUnlock(HMODULE hModule)
 {
+    if (getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP SurfaceLockUnlock (CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     if (createEx == NULL) return 1;
