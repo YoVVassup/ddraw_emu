@@ -77,6 +77,7 @@ public:
 
 	Bool insertSurfaceToList(CDirectDrawSurface7* surface);
 	Bool removeSurfaceFromList(CDirectDrawSurface7* surface);
+	void markSurfacesUsingPalette(CDirectDrawPalette* palette);
 
 	Bool initializeWindow();
 	Bool initializeRenderingDevice();

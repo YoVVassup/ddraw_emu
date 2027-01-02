@@ -319,6 +319,13 @@ HRESULT STDCALL CDirectDrawPalette::SetEntries(DWORD dwFlags, DWORD dwStartingEn
 #endif // DDRAW_OPENGL
 			m_directDraw->releaseRenderDevice();
 
+			// Propagate the palette change to surfaces that use it (D3D9 stores
+			// expanded pixels; GL updates its palette texture above).
+			m_directDraw->markSurfacesUsingPalette(this);
+
+			if (m_primaryAttachmentCount > 0)
+				m_directDraw->renderFrame();
+
 			hResult = DD_OK;
 		}
 	} else hResult = DDERR_INVALIDPARAMS;

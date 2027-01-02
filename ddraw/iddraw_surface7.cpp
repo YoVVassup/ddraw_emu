@@ -1864,6 +1864,9 @@ HRESULT STDCALL CDirectDrawSurface7::SetPalette(LPDIRECTDRAWPALETTE FAR lpDDPale
 			{
 				m_palette->addAttachment(hasCaps(DDSCAPS_PRIMARYSURFACE));
 			}
+
+			// A new palette changes the colors of an already uploaded palettized surface.
+			m_framebuffer.bRefreshVideoMemory = True;
 		}
 
 		releaseAccess();

@@ -1440,6 +1440,26 @@ Bool CDirectDraw7::removeSurfaceFromList(CDirectDrawSurface7* surface)
 	return True;
 }
 
+void CDirectDraw7::markSurfacesUsingPalette(CDirectDrawPalette* palette)
+{
+#if DDRAW_PROXY
+	(void)palette;
+#else
+	if (palette == NULL || m_destroying)
+		return;
+
+	LockMutex(&m_surfaceList.csLockGuard);
+	CDirectDrawSurface7* surface = m_surfaceList.firstEntry;
+	while (surface != NULL)
+	{
+		if (surface->m_palette == palette)
+			surface->m_framebuffer.bRefreshVideoMemory = True;
+		surface = surface->m_listEntry.next;
+	}
+	UnlockMutex(&m_surfaceList.csLockGuard);
+#endif // DDRAW_PROXY
+}
+
 Bool CDirectDraw7::initializeWindow()
 {
 	if (m_window.bInitialized == TRUE)
