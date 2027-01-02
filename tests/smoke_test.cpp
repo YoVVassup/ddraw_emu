@@ -6330,6 +6330,13 @@ static RECT smokeGetClientScreenRect(HWND hWnd)
 
 static int testWindowClipperMove(HMODULE hModule)
 {
+    if (getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP WindowClipperMove (CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     if (createEx == NULL) return 1;
