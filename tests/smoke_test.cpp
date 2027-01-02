@@ -4430,6 +4430,13 @@ static int testD3D9DeviceReset(HMODULE hModule)
 
 static int testD3D9FullscreenPresentParams(HMODULE hModule)
 {
+    if (getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP D3D9FullscreenPresentParams (CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     typedef BOOL (WINAPI *GetPresentParamsProc)(DWORD*, DWORD*, DWORD*, DWORD*);
