@@ -5624,14 +5624,9 @@ static int smokeExpectClipListChangeAndClear(IDirectDrawClipper* clipper, const 
 
 static int testWindowClipperPrimary(HMODULE hModule)
 {
-#ifdef DDRAW_PROXY
-    fprintf(stderr, "SKIP WindowClipperPrimary (proxy)\n");
-    fflush(stderr);
-    return 0;
-#endif
-    if (getenv("DDRAW_D3D9_REF") != NULL)
+    if (getenv("DDRAW_PROXY") != NULL || getenv("DDRAW_D3D9_REF") != NULL)
     {
-        fprintf(stderr, "SKIP WindowClipperPrimary (REF/headless)\n");
+        fprintf(stderr, "SKIP WindowClipperPrimary (proxy/REF/headless)\n");
         fflush(stderr);
         return 0;
     }
@@ -5985,14 +5980,9 @@ static int runWindowCoverHelper(int argc, char** argv)
 
 static int testWindowClipperOccluded(HMODULE hModule)
 {
-#ifdef DDRAW_PROXY
-    fprintf(stderr, "SKIP WindowClipperOccluded (proxy)\n");
-    fflush(stderr);
-    return 0;
-#endif
-    if (getenv("DDRAW_D3D9_REF") != NULL)
+    if (getenv("DDRAW_PROXY") != NULL || getenv("DDRAW_D3D9_REF") != NULL)
     {
-        fprintf(stderr, "SKIP WindowClipperOccluded (REF/headless)\n");
+        fprintf(stderr, "SKIP WindowClipperOccluded (proxy/REF/headless)\n");
         fflush(stderr);
         return 0;
     }

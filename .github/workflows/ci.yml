@@ -91,5 +91,6 @@ jobs:
         shell: msys2 {0}
         env:
           CI: 1
+          DDRAW_PROXY: 1
         run: |
           build/proxy/ddraw_smoke_test.exe "$(pwd)/bin/mingw/Release/ddraw.dll"
