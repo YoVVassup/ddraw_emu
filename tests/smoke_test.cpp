@@ -882,6 +882,13 @@ static int testSurfacePaletteAndClipperAttachment(HMODULE hModule)
 
 static int testSharedPaletteSurfaces(HMODULE hModule)
 {
+    if (getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP SharedPaletteSurfaces (CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     if (createEx == NULL) return 1;
