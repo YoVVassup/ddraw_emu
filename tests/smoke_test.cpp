@@ -4926,9 +4926,10 @@ static int testBltOverlapReverse(HMODULE hModule)
         if (surface == NULL) break;
 
         if (!smokeFillSurface(surface, 32, 0x00112233)) break;
-        for (DWORD y = 1; y < 5; y++)
-            for (DWORD x = 1; x < 5; x++)
-                if (!smokeWritePixel(surface, x, y, 32, 0x00000010 + (x - 1) + (y - 1) * 4)) break;
+        bool wroteAll = true;
+        for (DWORD i = 0; i < 16; i++)
+            if (!smokeWritePixel(surface, 1 + (i % 4), 1 + (i / 4), 32, 0x00000010 + i)) { wroteAll = false; break; }
+        if (!wroteAll) break;
 
         RECT srcRect = { 1, 1, 5, 5 };
         RECT dstRect = { 0, 0, 4, 4 };
