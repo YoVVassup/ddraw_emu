@@ -157,7 +157,7 @@ HRESULT CDirectDrawPalette::initializeInternal(LPDIRECTDRAW lpDD, DWORD dwFlags,
 			textureData = reinterpret_cast<GLvoid*>(m_lpEntries);
 		} else textureData = NULL;
 
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, dwEntryCount, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, textureData); DDrawGLCheckError();
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, dwEntryCount, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, textureData); DDrawGLCheckError();
 
 		glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
 
@@ -311,7 +311,7 @@ HRESULT STDCALL CDirectDrawPalette::SetEntries(DWORD dwFlags, DWORD dwStartingEn
 			glBindTexture(GL_TEXTURE_2D, m_glTextureId); DDrawGLCheckError();
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 1); DDrawGLCheckError();
 
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, dwEntryCount, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, m_lpEntries); DDrawGLCheckError();
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, dwEntryCount, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, m_lpEntries); DDrawGLCheckError();
 
 			glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
 #endif // DDRAW_OPENGL
