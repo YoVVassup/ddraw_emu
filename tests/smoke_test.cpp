@@ -8,6 +8,149 @@
 typedef HRESULT (WINAPI *DirectDrawCreateProc)(GUID FAR*, LPDIRECTDRAW FAR*, IUnknown FAR*);
 typedef HRESULT (WINAPI *DirectDrawCreateExProc)(LPVOID, LPVOID*, REFIID, IUnknown FAR*);
 
+typedef HRESULT (WINAPI *DirectDrawEnumerateAProc)(LPDDENUMCALLBACKA, LPVOID);
+typedef HRESULT (WINAPI *DirectDrawEnumerateWProc)(LPDDENUMCALLBACKW, LPVOID);
+typedef HRESULT (WINAPI *DirectDrawEnumerateExAProc)(LPDDENUMCALLBACKEXA, LPVOID, DWORD);
+typedef HRESULT (WINAPI *DirectDrawEnumerateExWProc)(LPDDENUMCALLBACKEXW, LPVOID, DWORD);
+
+struct EnumerateTestContext
+{
+    int count;
+    GUID* guid;
+    char description[128];
+    char driverName[128];
+    wchar_t wdescription[128];
+    wchar_t wdriverName[128];
+    BOOL returnValue;
+};
+
+static BOOL CALLBACK smokeEnumerateA(GUID FAR* lpGUID, LPSTR lpDriverDescription,
+    LPSTR lpDriverName, LPVOID lpContext)
+{
+    EnumerateTestContext* context = reinterpret_cast<EnumerateTestContext*>(lpContext);
+    context->count++;
+    context->guid = lpGUID;
+    if (lpDriverDescription != NULL)
+        snprintf(context->description, sizeof(context->description), "%s", lpDriverDescription);
+    if (lpDriverName != NULL)
+        snprintf(context->driverName, sizeof(context->driverName), "%s", lpDriverName);
+    return context->returnValue;
+}
+
+static BOOL CALLBACK smokeEnumerateW(GUID FAR* lpGUID, LPWSTR lpDriverDescription,
+    LPWSTR lpDriverName, LPVOID lpContext)
+{
+    EnumerateTestContext* context = reinterpret_cast<EnumerateTestContext*>(lpContext);
+    context->count++;
+    context->guid = lpGUID;
+    if (lpDriverDescription != NULL)
+        wcsncpy(context->wdescription, lpDriverDescription, 127);
+    if (lpDriverName != NULL)
+        wcsncpy(context->wdriverName, lpDriverName, 127);
+    return context->returnValue;
+}
+
+static BOOL CALLBACK smokeEnumerateExA(GUID FAR* lpGUID, LPSTR lpDriverDescription,
+    LPSTR lpDriverName, LPVOID lpContext, HMONITOR hMonitor)
+{
+    (void)hMonitor;
+    return smokeEnumerateA(lpGUID, lpDriverDescription, lpDriverName, lpContext);
+}
+
+static BOOL CALLBACK smokeEnumerateExW(GUID FAR* lpGUID, LPWSTR lpDriverDescription,
+    LPWSTR lpDriverName, LPVOID lpContext, HMONITOR hMonitor)
+{
+    (void)hMonitor;
+    return smokeEnumerateW(lpGUID, lpDriverDescription, lpDriverName, lpContext);
+}
+
+static int testExportOrdinals(HMODULE hModule)
+{
+    static const struct
+    {
+        WORD ordinal;
+        const char* name;
+    } exports[] =
+    {
+        { 1, "AcquireDDThreadLock" },
+        { 2, "CompleteCreateSysmemSurface" },
+        { 3, "D3DParseUnknownCommand" },
+        { 4, "DDGetAttachedSurfaceLcl" },
+        { 5, "DDInternalLock" },
+        { 6, "DDInternalUnlock" },
+        { 7, "DSoundHelp" },
+        { 8, "DirectDrawCreate" },
+        { 9, "DirectDrawCreateClipper" },
+        { 10, "DirectDrawCreateEx" },
+        { 11, "DirectDrawEnumerateA" },
+        { 12, "DirectDrawEnumerateExA" },
+        { 13, "DirectDrawEnumerateExW" },
+        { 14, "DirectDrawEnumerateW" },
+        { 15, "DllCanUnloadNow" },
+        { 16, "DllGetClassObject" },
+        { 17, "GetDDSurfaceLocal" },
+        { 18, "GetOLEThunkData" },
+        { 19, "GetSurfaceFromDC" },
+        { 20, "RegisterSpecialCase" },
+        { 21, "ReleaseDDThreadLock" },
+        { 22, "SetAppCompatData" },
+    };
+
+    for (size_t i = 0; i < sizeof(exports) / sizeof(exports[0]); ++i)
+    {
+        FARPROC byName = GetProcAddress(hModule, exports[i].name);
+        FARPROC byOrdinal = GetProcAddress(hModule, reinterpret_cast<LPCSTR>(MAKEINTRESOURCEA(exports[i].ordinal)));
+        if (byName == NULL || byOrdinal == NULL || byName != byOrdinal)
+        {
+            fprintf(stderr, "FAIL export ordinal %u %s\n", exports[i].ordinal, exports[i].name);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int testDirectDrawEnumerate(HMODULE hModule)
+{
+    DirectDrawEnumerateAProc enumerateA = reinterpret_cast<DirectDrawEnumerateAProc>(
+        GetProcAddress(hModule, "DirectDrawEnumerateA"));
+    DirectDrawEnumerateWProc enumerateW = reinterpret_cast<DirectDrawEnumerateWProc>(
+        GetProcAddress(hModule, "DirectDrawEnumerateW"));
+    DirectDrawEnumerateExAProc enumerateExA = reinterpret_cast<DirectDrawEnumerateExAProc>(
+        GetProcAddress(hModule, "DirectDrawEnumerateExA"));
+    DirectDrawEnumerateExWProc enumerateExW = reinterpret_cast<DirectDrawEnumerateExWProc>(
+        GetProcAddress(hModule, "DirectDrawEnumerateExW"));
+    if (enumerateA == NULL || enumerateW == NULL || enumerateExA == NULL || enumerateExW == NULL)
+        return 1;
+
+    EnumerateTestContext contextA = {};
+    contextA.returnValue = DDENUMRET_OK;
+    if (enumerateA(smokeEnumerateA, &contextA) != DD_OK) return 1;
+    if (contextA.count != 1 || contextA.guid != NULL || contextA.description[0] == '\0' || contextA.driverName[0] == '\0')
+        return 1;
+
+    EnumerateTestContext contextW = {};
+    contextW.returnValue = DDENUMRET_OK;
+    if (enumerateW(smokeEnumerateW, &contextW) != DD_OK) return 1;
+    if (contextW.count != 1 || contextW.guid != NULL || contextW.wdescription[0] == L'\0' || contextW.wdriverName[0] == L'\0')
+        return 1;
+
+    EnumerateTestContext contextExA = {};
+    contextExA.returnValue = DDENUMRET_OK;
+    if (enumerateExA(smokeEnumerateExA, &contextExA, 0) != DD_OK) return 1;
+    if (contextExA.count != 1 || contextExA.guid != NULL || contextExA.description[0] == '\0' || contextExA.driverName[0] == '\0')
+        return 1;
+
+    EnumerateTestContext contextExW = {};
+    contextExW.returnValue = DDENUMRET_OK;
+    if (enumerateExW(smokeEnumerateExW, &contextExW, 0) != DD_OK) return 1;
+    if (contextExW.count != 1 || contextExW.guid != NULL || contextExW.wdescription[0] == L'\0' || contextExW.wdriverName[0] == L'\0')
+        return 1;
+
+    if (enumerateA(NULL, NULL) != DDERR_INVALIDPARAMS) return 1;
+    if (enumerateExA(NULL, NULL, 0) != DDERR_INVALIDPARAMS) return 1;
+    return 0;
+}
+
 static int testGetPaletteAddRef(HMODULE hModule)
 {
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
@@ -3742,6 +3885,74 @@ static int testSurfaceSelfBlit(HMODULE hModule)
     return exitCode;
 }
 
+static int testBlitInvalidParams(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeBlitInvalidParamsWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        src = smokeCreateSurface(dd7, 8, 8, 32);
+        dst = smokeCreateSurface(dd7, 8, 8, 32);
+        if (src == NULL || dst == NULL) break;
+
+        RECT validRect = { 0, 0, 4, 4 };
+        RECT invertedRect = { 4, 4, 2, 2 };
+        RECT outsideSrcRect = { -1, 0, 4, 4 };
+        DDCOLORKEY colorKey = {};
+
+        if (src->GetColorKey(DDCKEY_SRCBLT, &colorKey) != DDERR_NOCOLORKEY) { fprintf(stderr, "FAIL GetColorKey missing src key\n"); break; }
+        if (dst->GetColorKey(DDCKEY_DESTBLT, &colorKey) != DDERR_NOCOLORKEY) { fprintf(stderr, "FAIL GetColorKey missing dest key\n"); break; }
+        if (dst->Blt(NULL, NULL, NULL, DDBLT_WAIT, NULL) != DDERR_INVALIDPARAMS) { fprintf(stderr, "FAIL Blt null source\n"); break; }
+        if (dst->Blt(NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, NULL) != DDERR_INVALIDPARAMS) { fprintf(stderr, "FAIL Blt colorfill null fx\n"); break; }
+        if (dst->Blt(&invertedRect, src, &validRect, DDBLT_WAIT, NULL) != DDERR_INVALIDRECT) { fprintf(stderr, "FAIL Blt inverted dest\n"); break; }
+        if (dst->Blt(&validRect, src, &invertedRect, DDBLT_WAIT, NULL) != DDERR_INVALIDRECT) { fprintf(stderr, "FAIL Blt inverted src\n"); break; }
+        if (dst->Blt(&validRect, src, &outsideSrcRect, DDBLT_WAIT, NULL) != DDERR_INVALIDRECT) { fprintf(stderr, "FAIL Blt outside src\n"); break; }
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL) != DDERR_NOCOLORKEY) { fprintf(stderr, "FAIL Blt missing src key\n"); break; }
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYDEST, NULL) != DDERR_NOCOLORKEY) { fprintf(stderr, "FAIL Blt missing dest key\n"); break; }
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRCOVERRIDE, NULL) != DDERR_INVALIDPARAMS) { fprintf(stderr, "FAIL Blt src key override null fx\n"); break; }
+        if (dst->BltFast(0, 0, src, &outsideSrcRect, DDBLTFAST_WAIT) != DDERR_INVALIDRECT) { fprintf(stderr, "FAIL BltFast outside src\n"); break; }
+
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (src != NULL) src->Release();
+    if (dst != NULL) dst->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
 static int testBlit32BitAlpha(HMODULE hModule)
 {
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
@@ -4554,7 +4765,7 @@ static int testBlitColorKey(HMODULE hModule)
         if (!smokeFillSurface(src, 32, 0x0000FF00)) break;
         if (!smokeWritePixel(src, 0, 0, 32, 0x000000FF)) break;
         if (!smokeFillSurface(dst, 32, 0x80112233)) break;
-        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRCOVERRIDE | DDBLT_DDFX, &bltFx) != DD_OK) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRCOVERRIDE, &bltFx) != DD_OK) break;
         if (!smokeExpectPixel(dst, 32, 0, 0, 0x000000FF, "SrcKeyOverride copy")) break;
         if (!smokeExpectPixelExact(dst, 32, 1, 0, 0x80112233, "SrcKeyOverride key")) break;
 
@@ -6857,6 +7068,10 @@ int main(int argc, char** argv)
     if (testConcurrentSetPaletteAndRelease(hModule) != 0) { fprintf(stderr, "FAIL ConcurrentSetPaletteAndRelease\n"); return 1; }
     fprintf(stderr, "ConcurrentSetClipperAndRelease\n"); fflush(stderr);
     if (testConcurrentSetClipperAndRelease(hModule) != 0) { fprintf(stderr, "FAIL ConcurrentSetClipperAndRelease\n"); return 1; }
+    fprintf(stderr, "ExportOrdinals\n"); fflush(stderr);
+    if (testExportOrdinals(hModule) != 0) { fprintf(stderr, "FAIL ExportOrdinals\n"); return 1; }
+    fprintf(stderr, "DirectDrawEnumerate\n"); fflush(stderr);
+    if (testDirectDrawEnumerate(hModule) != 0) { fprintf(stderr, "FAIL DirectDrawEnumerate\n"); return 1; }
     fprintf(stderr, "WindowReuseAcrossDirectDrawInstances\n"); fflush(stderr);
     if (testWindowReuseAcrossDirectDrawInstances(hModule) != 0) { fprintf(stderr, "FAIL WindowReuseAcrossDirectDrawInstances\n"); return 1; }
     fprintf(stderr, "WindowDestroyedBeforeDirectDrawRelease\n"); fflush(stderr);
@@ -6888,6 +7103,8 @@ int main(int argc, char** argv)
     if (testGetPaletteAddRef(hModule) != 0) return 1;
     if (testStressSharedPaletteClipper(hModule) != 0) return 1;
 
+    fprintf(stderr, "BlitInvalidParams\n"); fflush(stderr);
+    if (testBlitInvalidParams(hModule) != 0) { fprintf(stderr, "FAIL BlitInvalidParams\n"); return 1; }
     fprintf(stderr, "BlitPalettizedColors\n"); fflush(stderr);
     if (testBlitPalettizedColors(hModule) != 0) { fprintf(stderr, "FAIL BlitPalettizedColors\n"); return 1; }
     fprintf(stderr, "BlitDifferentPalettes\n"); fflush(stderr);

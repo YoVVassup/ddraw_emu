@@ -2,20 +2,31 @@ LIBRARY	"ddraw"
 
 EXPORTS
         AcquireDDThreadLock @1
-		D3DParseUnknownCommand @4
-	    DirectDrawCreate @9
-        DirectDrawCreateClipper @10
-        	    DirectDrawCreateEx @11
+        CompleteCreateSysmemSurface @2
+        D3DParseUnknownCommand @3
+        DDGetAttachedSurfaceLcl @4
+        DDInternalLock @5
+        DDInternalUnlock @6
+        DSoundHelp @7
+        DirectDrawCreate @8
+        DirectDrawCreateClipper @9
+        DirectDrawCreateEx @10
+        DirectDrawEnumerateA @11
+        DirectDrawEnumerateExA @12
+        DirectDrawEnumerateExW @13
+        DirectDrawEnumerateW @14
+        DllCanUnloadNow @15 PRIVATE
+        DllGetClassObject @16 PRIVATE
+        GetDDSurfaceLocal @17
+        GetOLEThunkData @18
+        GetSurfaceFromDC @19
+        RegisterSpecialCase @20
+        ReleaseDDThreadLock @21
+        SetAppCompatData @22
+
         DDrawEmuTestSetFailDIBSection @100
         DDrawEmuTestDetachSurfacePixels @101
         DDrawEmuTestResetD3D9Device @102
         DDrawEmuTestGetD3D9PresentParams @103
         DDrawEmuTestSetFailGetClipList @104
         DDrawEmuTestSetBadClipListCount @105
-		DirectDrawEnumerateA @12
-		DirectDrawEnumerateExA @13
-		DirectDrawEnumerateExW @14        
-		DirectDrawEnumerateW @15
-		DllCanUnloadNow PRIVATE
-	    DllGetClassObject PRIVATE
-		ReleaseDDThreadLock @22

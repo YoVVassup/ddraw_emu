@@ -62,6 +62,12 @@ Each title has known working features and known issues documented in `TODO.txt`.
 ## Future Roadmap
 
 ### Short Term
+- Reference-driven roadmap (priority order):
+  - [x] Validate `Blt`/`BltFast` arguments and propagate render errors, including `DDERR_INVALIDRECT`, `DDERR_INVALIDPARAMS`, and `DDERR_NOCOLORKEY`.
+  - [x] Implement non-proxy `DirectDrawEnumerateA/W` and `DirectDrawEnumerateExA/W` with the primary display driver callback.
+  - [x] Match real `ddraw.dll` export ordinals and add the missing exports listed in `Agents.md`.
+  - [ ] Fix GL same-texture blits: overlapping self-blits and destination color-key blits must use a temporary copy.
+  - [ ] Harden `DDRAW_PROXY`: unwrap nested surface pointers in `DDBLTFX`/`DDOVERLAYFX`, avoid changing caller `BltBatch` data, and add a proxy smoke test.
 - Verify functionality with additional legacy games
 - Complete D3D9 backend implementation
 - Improve fullscreen/windowed mode transitions

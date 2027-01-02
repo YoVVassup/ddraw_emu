@@ -19,19 +19,18 @@ DWORD WINAPI D3DParseUnknownCommand(LPVOID lpCmd, LPVOID *lpRetCmd);
 HRESULT WINAPI DllCanUnloadNow(Void);
 HRESULT WINAPI DllGetClassObject (const CLSID &rclsid, const IID &riid, Void **ppv);
 
-
-/*
-HRESULT WINAPI GetSurfaceFromDC(LPDIRECTDRAW FAR *lpDD, HDC hDC, LPDIRECTDRAWSURFACE* lpDDS);
-HRESULT WINAPI CheckFullscreen();
-HRESULT WINAPI CompleteCreateSysmemSurface
-HRESULT WINAPI DDGetAttachedSurfaceLcl
-HRESULT WINAPI DDInternalLock
-HRESULT WINAPI DDInternalUnlock
-HRESULT WINAPI DSoundHelp
-HRESULT WINAPI GetDDSurfaceLocal
-HRESULT WINAPI GetOLEThunkData
-HRESULT WINAPI RegisterSpecialCase
-*/
+extern "C" {
+DWORD WINAPI GetOLEThunkData(DWORD index);
+DWORD WINAPI SetAppCompatData(DWORD index, DWORD data);
+DWORD WINAPI CompleteCreateSysmemSurface(DWORD arg1);
+HRESULT WINAPI DDGetAttachedSurfaceLcl(DWORD arg1, DWORD arg2, DWORD arg3);
+DWORD WINAPI DDInternalLock(DWORD arg1, DWORD arg2);
+DWORD WINAPI DDInternalUnlock(DWORD arg1);
+HRESULT WINAPI DSoundHelp(DWORD arg1, DWORD arg2, DWORD arg3);
+HRESULT WINAPI GetDDSurfaceLocal(DWORD arg1, DWORD arg2, DWORD arg3);
+HRESULT WINAPI GetSurfaceFromDC(DWORD arg1, DWORD arg2, DWORD arg3);
+HRESULT WINAPI RegisterSpecialCase(DWORD arg1, DWORD arg2, DWORD arg3, DWORD arg4);
+}
 
 Void InitInstance(HANDLE hModule);
 Void ExitInstance(Void);

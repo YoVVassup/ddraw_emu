@@ -888,15 +888,60 @@ HRESULT STDCALL CDirectDrawSurface7::Blt(LPRECT lpDestRect, LPDIRECTDRAWSURFACE7
 
 	acquireAccess();
 
+	const Bool isColorFill = ((dwFlags & DDBLT_COLORFILL) == DDBLT_COLORFILL);
+	CDirectDrawSurface7* sourceSurface = (lpDDSrcSurface != NULL) ? interfaceCast(lpDDSrcSurface) : NULL;
 
-	renderSurface(lpDestRect, lpDDSrcSurface, lpSrcRect, dwFlags, lpDDBltFx);
-
+	if ((lpDestRect != NULL) &&
+		((lpDestRect->right < lpDestRect->left) || (lpDestRect->bottom < lpDestRect->top)))
+	{
+		hResult = DDERR_INVALIDRECT;
+	}
+	else if (isColorFill)
+	{
+		if ((lpDDBltFx == NULL) || (lpDDBltFx->dwSize < sizeof(DDBLTFX)))
+			hResult = DDERR_INVALIDPARAMS;
+		else hResult = renderSurface(lpDestRect, lpDDSrcSurface, lpSrcRect, dwFlags, lpDDBltFx);
+	}
+	else if ((lpDDSrcSurface == NULL) || (sourceSurface == NULL))
+	{
+		hResult = DDERR_INVALIDPARAMS;
+	}
+	else if ((lpSrcRect != NULL) &&
+		((lpSrcRect->right < lpSrcRect->left) || (lpSrcRect->bottom < lpSrcRect->top)))
+	{
+		hResult = DDERR_INVALIDRECT;
+	}
+	else if ((lpSrcRect != NULL) &&
+		((lpSrcRect->left < 0) || (lpSrcRect->top < 0) ||
+			(lpSrcRect->right > LONG(sourceSurface->getWidth())) ||
+			(lpSrcRect->bottom > LONG(sourceSurface->getHeight()))))
+	{
+		hResult = DDERR_INVALIDRECT;
+	}
+	else if (((dwFlags & (DDBLT_KEYSRCOVERRIDE | DDBLT_KEYDESTOVERRIDE)) != 0) &&
+		((lpDDBltFx == NULL) || (lpDDBltFx->dwSize < sizeof(DDBLTFX))))
+	{
+		hResult = DDERR_INVALIDPARAMS;
+	}
+	else if (((dwFlags & DDBLT_KEYSRC) == DDBLT_KEYSRC) &&
+		(sourceSurface->getColorKey(DDCKEY_SRCBLT) == NULL))
+	{
+		hResult = DDERR_NOCOLORKEY;
+	}
+	else if (((dwFlags & DDBLT_KEYDEST) == DDBLT_KEYDEST) &&
+		(getColorKey(DDCKEY_DESTBLT) == NULL))
+	{
+		hResult = DDERR_NOCOLORKEY;
+	}
+	else
+	{
+		hResult = renderSurface(lpDestRect, lpDDSrcSurface, lpSrcRect, dwFlags, lpDDBltFx);
+	}
 
 	releaseAccess();
 
-	renderFrameIfPrimary();
-
-	hResult = DD_OK;
+	if (SUCCEEDED(hResult))
+		renderFrameIfPrimary();
 #endif // DDRAW_PROXY
 
 	DDrawMethodEpilog(hResult);
@@ -971,9 +1016,6 @@ HRESULT STDCALL CDirectDrawSurface7::BltFast(DWORD dwX, DWORD dwY, LPDIRECTDRAWS
 		RECT rDestRect = {dwX, dwY, dwX + dwWidth, dwY + dwHeight};
 
 		hResult = Blt(&rDestRect, lpDDSrcSurface, lpSrcRect, dwBltFlags, NULL);
-
-		if (hResult == DD_OK)
-			renderFrameIfPrimary();
 	} else hResult = DDERR_INVALIDPARAMS;
 
 #endif // DDRAW_PROXY
@@ -2414,35 +2456,38 @@ BOOL CDirectDrawSurface7::unpackColor(DWORD dwColor, Int32f& r, Int32f& g, Int32
 
 LPDDCOLORKEY CDirectDrawSurface7::getColorKey(DWORD dwFlags)
 {
-	LPDDCOLORKEY lpDDColorKey;
+	LPDDCOLORKEY lpDDColorKey = NULL;
 
 	dwFlags &= ~DDCKEY_COLORSPACE;
 	switch (dwFlags)
 	{
 		case DDCKEY_DESTBLT:
 		{
-			lpDDColorKey = &m_ddSurfaceDesc2.ddckCKDestBlt;
+			if ((m_ddSurfaceDesc2.dwFlags & DDSD_CKDESTBLT) == DDSD_CKDESTBLT)
+				lpDDColorKey = &m_ddSurfaceDesc2.ddckCKDestBlt;
 			break;
 		}
 		case DDCKEY_DESTOVERLAY:
 		{
-			lpDDColorKey = &m_ddSurfaceDesc2.ddckCKDestOverlay;
+			if ((m_ddSurfaceDesc2.dwFlags & DDSD_CKDESTOVERLAY) == DDSD_CKDESTOVERLAY)
+				lpDDColorKey = &m_ddSurfaceDesc2.ddckCKDestOverlay;
 			break;
 		}
 		case DDCKEY_SRCBLT:
 		{
-			lpDDColorKey = &m_ddSurfaceDesc2.ddckCKSrcBlt;
+			if ((m_ddSurfaceDesc2.dwFlags & DDSD_CKSRCBLT) == DDSD_CKSRCBLT)
+				lpDDColorKey = &m_ddSurfaceDesc2.ddckCKSrcBlt;
 			break;
 		}
 		case DDCKEY_SRCOVERLAY:
 		{
-			lpDDColorKey = &m_ddSurfaceDesc2.ddckCKSrcOverlay;
+			if ((m_ddSurfaceDesc2.dwFlags & DDSD_CKSRCOVERLAY) == DDSD_CKSRCOVERLAY)
+				lpDDColorKey = &m_ddSurfaceDesc2.ddckCKSrcOverlay;
 			break;
 		}
 		default:
 		{
 			DDrawErrorLog("Unable to retrieve color key!");
-			lpDDColorKey = NULL;
 			break;
 		}
 	}
@@ -3726,7 +3771,7 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		sourceHeight = 0;
 	}
 
-	const BOOL bHasDDBltFx = ((lpDDBltFx != NULL) && ((dwFlags & DDBLT_DDFX) == DDBLT_DDFX) && (lpDDBltFx->dwSize >= sizeof(DDBLTFX)));
+	const BOOL bHasDDBltFx = ((lpDDBltFx != NULL) && (lpDDBltFx->dwSize >= sizeof(DDBLTFX)));
 
 	// find color keys
 	LPDDCOLORKEY lpDDSrcColorKey = NULL;

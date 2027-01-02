@@ -54,6 +54,36 @@ PFNDLLCANUNLOADNOW lpDllCanUnloadNow = NULL;
 typedef HRESULT (WINAPI *PFNDLLGETCLASSOBJECT)(const CLSID &rclsid, const IID &riid, Void **ppv);
 PFNDLLGETCLASSOBJECT lpDllGetClassObject = NULL;
 
+typedef DWORD (WINAPI* PFNGETOLETHUNKDATA)(DWORD index);
+PFNGETOLETHUNKDATA lpGetOLEThunkData = NULL;
+
+typedef DWORD (WINAPI* PFNSETAPPCOMPATDATA)(DWORD index, DWORD data);
+PFNSETAPPCOMPATDATA lpSetAppCompatData = NULL;
+
+typedef DWORD (WINAPI* PFNCOMPLETECREATESYSMEMSURFACE)(DWORD arg1);
+PFNCOMPLETECREATESYSMEMSURFACE lpCompleteCreateSysmemSurface = NULL;
+
+typedef HRESULT (WINAPI* PFNDDGETATTACHEDSURFACELCL)(DWORD arg1, DWORD arg2, DWORD arg3);
+PFNDDGETATTACHEDSURFACELCL lpDDGetAttachedSurfaceLcl = NULL;
+
+typedef DWORD (WINAPI* PFNDDINTERNALLOCK)(DWORD arg1, DWORD arg2);
+PFNDDINTERNALLOCK lpDDInternalLock = NULL;
+
+typedef DWORD (WINAPI* PFNDDINTERNALUNLOCK)(DWORD arg1);
+PFNDDINTERNALUNLOCK lpDDInternalUnlock = NULL;
+
+typedef HRESULT (WINAPI* PFNDSOUNDHELP)(DWORD arg1, DWORD arg2, DWORD arg3);
+PFNDSOUNDHELP lpDSoundHelp = NULL;
+
+typedef HRESULT (WINAPI* PFNGETDDSURFACELOCAL)(DWORD arg1, DWORD arg2, DWORD arg3);
+PFNGETDDSURFACELOCAL lpGetDDSurfaceLocal = NULL;
+
+typedef HRESULT (WINAPI* PFNGETSURFACEFROMDC)(DWORD arg1, DWORD arg2, DWORD arg3);
+PFNGETSURFACEFROMDC lpGetSurfaceFromDC = NULL;
+
+typedef HRESULT (WINAPI* PFNREGISTERSPECIALCASE)(DWORD arg1, DWORD arg2, DWORD arg3, DWORD arg4);
+PFNREGISTERSPECIALCASE lpRegisterSpecialCase = NULL;
+
 //////////////////////////////////////////////////////////////////////////
 
 HINSTANCE g_hDirectDraw = NULL;
@@ -411,7 +441,14 @@ HRESULT WINAPI DirectDrawEnumerateW(LPDDENUMCALLBACKW lpCallback, LPVOID lpConte
 #if DDRAW_PROXY
 	hResult = lpDirectDrawEnumerateW(lpCallback, lpContext);
 #else
-	hResult = DDERR_UNSUPPORTED;
+	if (lpCallback != NULL)
+	{
+		WCHAR szDescription[] = L"Primary Display Driver";
+		WCHAR szDriverName[] = L"display";
+		lpCallback(NULL, szDescription, szDriverName, lpContext);
+		hResult = DD_OK;
+	}
+	else hResult = DDERR_INVALIDPARAMS;
 #endif // DDRAW_PROXY
 
 	DDrawFunctionEpilog(hResult);
@@ -426,7 +463,14 @@ HRESULT WINAPI DirectDrawEnumerateA(LPDDENUMCALLBACKA lpCallback, LPVOID lpConte
 #if DDRAW_PROXY
 	hResult = lpDirectDrawEnumerateA(lpCallback, lpContext);
 #else
-	hResult = DDERR_UNSUPPORTED;
+	if (lpCallback != NULL)
+	{
+		CHAR szDescription[] = "Primary Display Driver";
+		CHAR szDriverName[] = "display";
+		lpCallback(NULL, szDescription, szDriverName, lpContext);
+		hResult = DD_OK;
+	}
+	else hResult = DDERR_INVALIDPARAMS;
 #endif // DDRAW_PROXY
 
 	DDrawFunctionEpilog(hResult);
@@ -441,7 +485,15 @@ HRESULT WINAPI DirectDrawEnumerateExW(LPDDENUMCALLBACKEXW lpCallback, LPVOID lpC
 #if DDRAW_PROXY
 	hResult = lpDirectDrawEnumerateExW(lpCallback, lpContext, dwFlags);
 #else
-	hResult = DDERR_UNSUPPORTED;
+	if (lpCallback != NULL)
+	{
+		WCHAR szDescription[] = L"Primary Display Driver";
+		WCHAR szDriverName[] = L"display";
+		HMONITOR hMonitor = ::MonitorFromWindow(::GetDesktopWindow(), MONITOR_DEFAULTTOPRIMARY);
+		lpCallback(NULL, szDescription, szDriverName, lpContext, hMonitor);
+		hResult = DD_OK;
+	}
+	else hResult = DDERR_INVALIDPARAMS;
 #endif // DDRAW_PROXY
 
 	DDrawFunctionEpilog(hResult);
@@ -456,7 +508,15 @@ HRESULT WINAPI DirectDrawEnumerateExA(LPDDENUMCALLBACKEXA lpCallback, LPVOID lpC
 #if DDRAW_PROXY
 	hResult = lpDirectDrawEnumerateExA(lpCallback, lpContext, dwFlags);
 #else
-	hResult = DDERR_UNSUPPORTED;
+	if (lpCallback != NULL)
+	{
+		CHAR szDescription[] = "Primary Display Driver";
+		CHAR szDriverName[] = "display";
+		HMONITOR hMonitor = ::MonitorFromWindow(::GetDesktopWindow(), MONITOR_DEFAULTTOPRIMARY);
+		lpCallback(NULL, szDescription, szDriverName, lpContext, hMonitor);
+		hResult = DD_OK;
+	}
+	else hResult = DDERR_INVALIDPARAMS;
 #endif // DDRAW_PROXY
 
 	DDrawFunctionEpilog(hResult);
@@ -501,6 +561,156 @@ DWORD WINAPI D3DParseUnknownCommand(LPVOID lpCmd, LPVOID *lpRetCmd)
 #endif // DDRAW_PROXY
 	
 	DDrawFunctionEpilog(dwResult);
+}
+
+DWORD WINAPI GetOLEThunkData(DWORD index)
+{
+	DDrawFunctionProlog(index);
+
+	DWORD dwResult;
+
+#if DDRAW_PROXY
+	dwResult = (lpGetOLEThunkData != NULL) ? lpGetOLEThunkData(index) : 0;
+#else
+	dwResult = 0;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(dwResult);
+}
+
+DWORD WINAPI SetAppCompatData(DWORD index, DWORD data)
+{
+	DDrawFunctionProlog(index, data);
+
+	DWORD dwResult;
+
+#if DDRAW_PROXY
+	dwResult = (lpSetAppCompatData != NULL) ? lpSetAppCompatData(index, data) : 0;
+#else
+	dwResult = 0;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(dwResult);
+}
+
+DWORD WINAPI CompleteCreateSysmemSurface(DWORD arg1)
+{
+	DDrawFunctionProlog(arg1);
+
+	DWORD dwResult;
+
+#if DDRAW_PROXY
+	dwResult = (lpCompleteCreateSysmemSurface != NULL) ? lpCompleteCreateSysmemSurface(arg1) : 0;
+#else
+	dwResult = 0;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(dwResult);
+}
+
+HRESULT WINAPI DDGetAttachedSurfaceLcl(DWORD arg1, DWORD arg2, DWORD arg3)
+{
+	DDrawFunctionProlog(arg1, arg2, arg3);
+
+	HRESULT hResult;
+
+#if DDRAW_PROXY
+	hResult = (lpDDGetAttachedSurfaceLcl != NULL) ? lpDDGetAttachedSurfaceLcl(arg1, arg2, arg3) : DDERR_UNSUPPORTED;
+#else
+	hResult = DDERR_UNSUPPORTED;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(hResult);
+}
+
+DWORD WINAPI DDInternalLock(DWORD arg1, DWORD arg2)
+{
+	DDrawFunctionProlog(arg1, arg2);
+
+	DWORD dwResult;
+
+#if DDRAW_PROXY
+	dwResult = (lpDDInternalLock != NULL) ? lpDDInternalLock(arg1, arg2) : 0;
+#else
+	dwResult = 0;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(dwResult);
+}
+
+DWORD WINAPI DDInternalUnlock(DWORD arg1)
+{
+	DDrawFunctionProlog(arg1);
+
+	DWORD dwResult;
+
+#if DDRAW_PROXY
+	dwResult = (lpDDInternalUnlock != NULL) ? lpDDInternalUnlock(arg1) : 0;
+#else
+	dwResult = 0;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(dwResult);
+}
+
+HRESULT WINAPI DSoundHelp(DWORD arg1, DWORD arg2, DWORD arg3)
+{
+	DDrawFunctionProlog(arg1, arg2, arg3);
+
+	HRESULT hResult;
+
+#if DDRAW_PROXY
+	hResult = (lpDSoundHelp != NULL) ? lpDSoundHelp(arg1, arg2, arg3) : DDERR_UNSUPPORTED;
+#else
+	hResult = DDERR_UNSUPPORTED;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(hResult);
+}
+
+HRESULT WINAPI GetDDSurfaceLocal(DWORD arg1, DWORD arg2, DWORD arg3)
+{
+	DDrawFunctionProlog(arg1, arg2, arg3);
+
+	HRESULT hResult;
+
+#if DDRAW_PROXY
+	hResult = (lpGetDDSurfaceLocal != NULL) ? lpGetDDSurfaceLocal(arg1, arg2, arg3) : DDERR_UNSUPPORTED;
+#else
+	hResult = DDERR_UNSUPPORTED;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(hResult);
+}
+
+HRESULT WINAPI GetSurfaceFromDC(DWORD arg1, DWORD arg2, DWORD arg3)
+{
+	DDrawFunctionProlog(arg1, arg2, arg3);
+
+	HRESULT hResult;
+
+#if DDRAW_PROXY
+	hResult = (lpGetSurfaceFromDC != NULL) ? lpGetSurfaceFromDC(arg1, arg2, arg3) : DDERR_UNSUPPORTED;
+#else
+	hResult = DDERR_UNSUPPORTED;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(hResult);
+}
+
+HRESULT WINAPI RegisterSpecialCase(DWORD arg1, DWORD arg2, DWORD arg3, DWORD arg4)
+{
+	DDrawFunctionProlog(arg1, arg2, arg3, arg4);
+
+	HRESULT hResult;
+
+#if DDRAW_PROXY
+	hResult = (lpRegisterSpecialCase != NULL) ? lpRegisterSpecialCase(arg1, arg2, arg3, arg4) : DDERR_UNSUPPORTED;
+#else
+	hResult = DDERR_UNSUPPORTED;
+#endif // DDRAW_PROXY
+
+	DDrawFunctionEpilog(hResult);
 }
 
 HRESULT WINAPI DllCanUnloadNow(Void)
@@ -762,6 +972,16 @@ Void InitializeDirectDrawLibrary(Void)
 	lpD3DParseUnknownCommand = reinterpret_cast<PFND3DPARSEUNKNOWNCOMMAND>(GetProcAddress(g_hDirectDraw, "D3DParseUnknownCommand"));
 	lpDllCanUnloadNow = reinterpret_cast<PFNDLLCANUNLOADNOW>(GetProcAddress(g_hDirectDraw, "DllCanUnloadNow"));
 	lpDllGetClassObject = reinterpret_cast<PFNDLLGETCLASSOBJECT>(GetProcAddress(g_hDirectDraw, "DllGetClassObject"));
+	lpGetOLEThunkData = reinterpret_cast<PFNGETOLETHUNKDATA>(GetProcAddress(g_hDirectDraw, "GetOLEThunkData"));
+	lpSetAppCompatData = reinterpret_cast<PFNSETAPPCOMPATDATA>(GetProcAddress(g_hDirectDraw, "SetAppCompatData"));
+	lpCompleteCreateSysmemSurface = reinterpret_cast<PFNCOMPLETECREATESYSMEMSURFACE>(GetProcAddress(g_hDirectDraw, "CompleteCreateSysmemSurface"));
+	lpDDGetAttachedSurfaceLcl = reinterpret_cast<PFNDDGETATTACHEDSURFACELCL>(GetProcAddress(g_hDirectDraw, "DDGetAttachedSurfaceLcl"));
+	lpDDInternalLock = reinterpret_cast<PFNDDINTERNALLOCK>(GetProcAddress(g_hDirectDraw, "DDInternalLock"));
+	lpDDInternalUnlock = reinterpret_cast<PFNDDINTERNALUNLOCK>(GetProcAddress(g_hDirectDraw, "DDInternalUnlock"));
+	lpDSoundHelp = reinterpret_cast<PFNDSOUNDHELP>(GetProcAddress(g_hDirectDraw, "DSoundHelp"));
+	lpGetDDSurfaceLocal = reinterpret_cast<PFNGETDDSURFACELOCAL>(GetProcAddress(g_hDirectDraw, "GetDDSurfaceLocal"));
+	lpGetSurfaceFromDC = reinterpret_cast<PFNGETSURFACEFROMDC>(GetProcAddress(g_hDirectDraw, "GetSurfaceFromDC"));
+	lpRegisterSpecialCase = reinterpret_cast<PFNREGISTERSPECIALCASE>(GetProcAddress(g_hDirectDraw, "RegisterSpecialCase"));
 
 	CDirectDrawSurface7::initPointerTables();
 }
