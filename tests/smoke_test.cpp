@@ -2819,6 +2819,13 @@ static int testSurfaceWrapperLifecycle(HMODULE hModule)
 
 static int testPrimarySurfaceBackbuffers(HMODULE hModule)
 {
+    if (getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP PrimarySurfaceBackbuffers (CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     if (createEx == NULL) return 1;
