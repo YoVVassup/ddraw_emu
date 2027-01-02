@@ -30,3 +30,4 @@ EXPORTS
         DDrawEmuTestGetD3D9PresentParams @103
         DDrawEmuTestSetFailGetClipList @104
         DDrawEmuTestSetBadClipListCount @105
+        DDrawEmuTestGetWindowPixel @106

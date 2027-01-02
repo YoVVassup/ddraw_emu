@@ -7,6 +7,7 @@
 
 typedef HRESULT (WINAPI *DirectDrawCreateProc)(GUID FAR*, LPDIRECTDRAW FAR*, IUnknown FAR*);
 typedef HRESULT (WINAPI *DirectDrawCreateExProc)(LPVOID, LPVOID*, REFIID, IUnknown FAR*);
+typedef DWORD (WINAPI *DDrawEmuTestGetWindowPixelProc)(HWND);
 
 typedef HRESULT (WINAPI *DirectDrawEnumerateAProc)(LPDDENUMCALLBACKA, LPVOID);
 typedef HRESULT (WINAPI *DirectDrawEnumerateWProc)(LPDDENUMCALLBACKW, LPVOID);
@@ -8076,6 +8077,17 @@ static int testPalettizedPrimaryPaletteChange(HMODULE hModule)
         if (!smokeFillSurface(dst, 32, 0)) break;
         if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
         if (!smokeExpectPixel(dst, 32, 0, 0, 0x0000FF00, "PaletteChange green after")) break;
+
+        if (primary->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) == DD_OK)
+        {
+            DDrawEmuTestGetWindowPixelProc getWindowPixel = (DDrawEmuTestGetWindowPixelProc)GetProcAddress(hModule, "DDrawEmuTestGetWindowPixel");
+            if (getWindowPixel != NULL)
+            {
+                DWORD screenPixel = getWindowPixel(hWnd);
+                fprintf(stderr, "PaletteChange screen pixel=%08X", (unsigned)screenPixel);
+                fputc(10, stderr); fflush(stderr);
+            }
+        }
 
         if (dst->Release() != 0) break;
         dst = NULL;
