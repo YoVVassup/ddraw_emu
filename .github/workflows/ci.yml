@@ -73,7 +73,15 @@ jobs:
         run: |
           for attempt in 1 2 3; do
             echo "D3D9 smoke attempt $attempt"
-            if DDRAW_D3D9_REF=1 CI=1 build/d3d9/ddraw_smoke_test.exe "$(pwd)/bin/mingw/Release/ddraw.dll"; then
+            DDRAW_D3D9_REF=1 CI=1 build/d3d9/ddraw_smoke_test.exe "$(pwd)/bin/mingw/Release/ddraw.dll" &
+            pid=$!
+            (sleep 300; kill $pid 2>/dev/null) &
+            killer=$!
+            wait $pid
+            status=$?
+            kill $killer 2>/dev/null
+            wait $killer 2>/dev/null
+            if [ $status -eq 0 ]; then
               exit 0
             fi
             echo "D3D9 smoke attempt $attempt failed"
