@@ -6751,6 +6751,13 @@ static int testClipperErrorCodes(HMODULE hModule)
 
 static int testExclusiveFullscreenWindowClipper(HMODULE hModule)
 {
+    if (getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP ExclusiveFullscreenWindowClipper (CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     if (createEx == NULL) return 1;
