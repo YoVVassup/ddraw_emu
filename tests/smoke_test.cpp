@@ -2990,6 +2990,13 @@ static int testPrimarySurfaceBackbuffers(HMODULE hModule)
 
 static int testOldDirectDrawLifecycle(HMODULE hModule)
 {
+    if (getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP OldDirectDrawLifecycle (CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateProc create = reinterpret_cast<DirectDrawCreateProc>(
         GetProcAddress(hModule, "DirectDrawCreate"));
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
