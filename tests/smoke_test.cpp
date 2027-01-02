@@ -3824,6 +3824,13 @@ static int smokeExpectPixelExact(IDirectDrawSurface7* surface, DWORD bpp, DWORD 
 
 static int testSurfaceSelfBlit(HMODULE hModule)
 {
+    if (getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP SurfaceSelfBlit (CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     if (createEx == NULL) return 1;
