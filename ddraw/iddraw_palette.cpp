@@ -321,8 +321,8 @@ HRESULT STDCALL CDirectDrawPalette::SetEntries(DWORD dwFlags, DWORD dwStartingEn
 			// GL stores indices and only needs the palette texture update above.
 			m_directDraw->markSurfacesUsingPalette(this);
 
-			if (m_primaryAttachmentCount > 0)
-				m_directDraw->renderFrame();
+			// Defer presentation: the next Flip, Blt, or renderFrame call will
+			// show the updated palette, so animation loops do not present per entry.
 
 			hResult = DD_OK;
 		}
