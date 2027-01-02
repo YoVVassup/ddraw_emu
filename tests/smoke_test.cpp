@@ -4925,6 +4925,10 @@ static int testWindowClipperPrimary(HMODULE hModule)
         desc.ddpfPixelFormat.dwBBitMask = 0x000000FF;
         if (FAILED(dd7->CreateSurface(&desc, &primary, NULL)) || primary == NULL) break;
 
+        // Keep the test window above other top-level windows on the desktop.
+        ::SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+
         src = smokeCreateSurface(dd7, 32, 32, 32);
         if (src == NULL) break;
 
@@ -4957,6 +4961,631 @@ static int testWindowClipperPrimary(HMODULE hModule)
     if (clipper != NULL) clipper->Release();
     if (primary != NULL) primary->Release();
     if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testWindowClipperOffset(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeWindowClipperOffsetWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_POPUP,
+        0, 0, 32, 32, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    ShowWindow(hWnd, SW_SHOW);
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* primary = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawClipper* clipper = NULL;
+    HWND hChild = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 32;
+        desc.dwHeight = 32;
+        desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+        desc.ddpfPixelFormat.dwRBitMask = 0x00FF0000;
+        desc.ddpfPixelFormat.dwGBitMask = 0x0000FF00;
+        desc.ddpfPixelFormat.dwBBitMask = 0x000000FF;
+        if (FAILED(dd7->CreateSurface(&desc, &primary, NULL)) || primary == NULL) break;
+
+        ::SetWindowPos(hWnd, HWND_TOPMOST, 120, 80, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        hChild = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE,
+            8, 8, 16, 16, hWnd, NULL, hInstance, NULL);
+        if (hChild == NULL) break;
+        ShowWindow(hChild, SW_SHOW);
+
+        POINT origin = {0, 0};
+        ::ClientToScreen(hWnd, &origin);
+        if (origin.x == 0 && origin.y == 0) break;
+
+        src = smokeCreateSurface(dd7, 32, 32, 32);
+        if (src == NULL) break;
+        if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL) break;
+        if (clipper->SetHWnd(0, hWnd) != DD_OK) break;
+        if (primary->SetClipper(clipper) != DD_OK) break;
+
+        if (!smokeFillSurface(src, 32, 0x00112233)) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        RECT clientScreen = { origin.x, origin.y, origin.x + 32, origin.y + 32 };
+        if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 0, 0, 0x00112233, "Window offset blit outside child")) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "Window offset blit under child")) break;
+
+        if (smokeColorFill(primary, &clientScreen, 0x00AABBCC) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 0, 0, 0x00AABBCC, "Window offset fill outside child")) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "Window offset fill under child")) break;
+
+        // Repeat with a negative screen origin at the top-left edge of the primary monitor.
+        // Only the bottom-right quarter of the client area is visible on screen.
+        POINT frameOffset = {0, 0};
+        ::SetWindowPos(hWnd, NULL, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        ::ClientToScreen(hWnd, &frameOffset);
+        ::SetWindowPos(hWnd, NULL, -16 - frameOffset.x, -16 - frameOffset.y, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        origin.x = 0;
+        origin.y = 0;
+        ::ClientToScreen(hWnd, &origin);
+        if (origin.x >= 0 || origin.y >= 0)
+        {
+            fprintf(stderr, "FAIL Negative offset origin (%ld,%ld)\n",
+                static_cast<long>(origin.x), static_cast<long>(origin.y));
+            break;
+        }
+
+        if (!smokeFillSurface(src, 32, 0x00112233)) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        RECT negativeClientScreen = { origin.x, origin.y, origin.x + 32, origin.y + 32 };
+        if (primary->Blt(&negativeClientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 4, 4, 0x00445566, "Negative offset blit off screen")) break;
+        if (!smokeExpectPixel(primary, 32, 20, 20, 0x00445566, "Negative offset blit under child")) break;
+        if (!smokeExpectPixel(primary, 32, 26, 26, 0x00112233, "Negative offset blit visible outside child")) break;
+
+        if (smokeColorFill(primary, &negativeClientScreen, 0x00AABBCC) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 4, 4, 0x00445566, "Negative offset fill off screen")) break;
+        if (!smokeExpectPixel(primary, 32, 20, 20, 0x00445566, "Negative offset fill under child")) break;
+        if (!smokeExpectPixel(primary, 32, 26, 26, 0x00AABBCC, "Negative offset fill visible outside child")) break;
+
+        // Move back to positive screen coordinates and use a positive destination rectangle again.
+        ::SetWindowPos(hWnd, NULL, 120, 80, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        origin.x = 0;
+        origin.y = 0;
+        ::ClientToScreen(hWnd, &origin);
+        if (origin.x <= 0 || origin.y <= 0)
+        {
+            fprintf(stderr, "FAIL Positive offset origin (%ld,%ld)\n",
+                static_cast<long>(origin.x), static_cast<long>(origin.y));
+            break;
+        }
+
+        if (!smokeFillSurface(src, 32, 0x00112233)) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        RECT positiveClientScreen = { origin.x, origin.y, origin.x + 32, origin.y + 32 };
+        if (primary->Blt(&positiveClientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 0, 0, 0x00112233, "Positive offset blit outside child")) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "Positive offset blit under child")) break;
+        if (!smokeExpectPixel(primary, 32, 31, 31, 0x00112233, "Positive offset blit last")) break;
+
+        if (smokeColorFill(primary, &positiveClientScreen, 0x00AABBCC) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 0, 0, 0x00AABBCC, "Positive offset fill outside child")) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "Positive offset fill under child")) break;
+
+        if (primary->SetClipper(NULL) != DD_OK) break;
+        if (clipper->Release() != 0) break;
+        clipper = NULL;
+        if (primary->Release() != 0) break;
+        primary = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (clipper != NULL) clipper->Release();
+    if (primary != NULL) primary->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    if (hChild != NULL) DestroyWindow(hChild);
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int runWindowCoverHelper(int argc, char** argv)
+{
+    if (argc != 6) return 1;
+    long x = 0;
+    long y = 0;
+    if (sscanf(argv[2], "%ld", &x) != 1 || sscanf(argv[3], "%ld", &y) != 1) return 1;
+
+    HANDLE hReady = OpenEventA(EVENT_MODIFY_STATE, FALSE, argv[4]);
+    HANDLE hDone = OpenEventA(SYNCHRONIZE, FALSE, argv[5]);
+    if (hReady == NULL || hDone == NULL)
+    {
+        if (hReady != NULL) CloseHandle(hReady);
+        if (hDone != NULL) CloseHandle(hDone);
+        return 1;
+    }
+
+    const char* const windowClassName = "DxEmuSmokeCrossProcessCoverWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0)
+    {
+        CloseHandle(hReady);
+        CloseHandle(hDone);
+        return 1;
+    }
+
+    HWND hWnd = CreateWindowExA(WS_EX_TOPMOST, windowClassName, "cover", WS_POPUP,
+        static_cast<int>(x), static_cast<int>(y), 16, 16, NULL, NULL, hInstance, NULL);
+    int exitCode = 1;
+    if (hWnd != NULL)
+    {
+        ::SetWindowPos(hWnd, HWND_TOPMOST, static_cast<int>(x), static_cast<int>(y), 16, 16,
+            SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        ::UpdateWindow(hWnd);
+        SetEvent(hReady);
+
+        // Keep the message queue active while the parent checks clipping.
+        const DWORD startTime = GetTickCount();
+        for (;;)
+        {
+            const DWORD elapsed = GetTickCount() - startTime;
+            if (elapsed >= 15000) break;
+            DWORD wait = MsgWaitForMultipleObjects(1, &hDone, FALSE, 15000 - elapsed, QS_ALLINPUT);
+            if (wait == WAIT_OBJECT_0) break;
+            if (wait != WAIT_OBJECT_0 + 1) break;
+            MSG msg;
+            while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE))
+            {
+                TranslateMessage(&msg);
+                DispatchMessageA(&msg);
+            }
+        }
+
+        DestroyWindow(hWnd);
+        exitCode = 0;
+    }
+
+    UnregisterClassA(windowClassName, hInstance);
+    CloseHandle(hReady);
+    CloseHandle(hDone);
+    return exitCode;
+}
+
+static int testWindowClipperOccluded(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeWindowClipperOccludedWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_POPUP,
+        0, 0, 32, 32, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    ShowWindow(hWnd, SW_SHOW);
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* primary = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawClipper* clipper = NULL;
+    HWND hCover = NULL;
+    HANDLE hReady = NULL;
+    HANDLE hDone = NULL;
+    HANDLE hChildProcess = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 32;
+        desc.dwHeight = 32;
+        desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+        desc.ddpfPixelFormat.dwRBitMask = 0x00FF0000;
+        desc.ddpfPixelFormat.dwGBitMask = 0x0000FF00;
+        desc.ddpfPixelFormat.dwBBitMask = 0x000000FF;
+        if (FAILED(dd7->CreateSurface(&desc, &primary, NULL)) || primary == NULL) break;
+
+        ::SetWindowPos(hWnd, HWND_TOPMOST, 140, 100, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        POINT origin = {0, 0};
+        ::ClientToScreen(hWnd, &origin);
+        if (origin.x <= 0 || origin.y <= 0) break;
+
+        hCover = CreateWindowExA(0, windowClassName, "cover", WS_POPUP,
+            origin.x + 8, origin.y + 8, 16, 16, NULL, NULL, hInstance, NULL);
+        if (hCover == NULL) break;
+        ::SetWindowPos(hCover, HWND_TOPMOST, origin.x + 8, origin.y + 8, 16, 16,
+            SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        ::UpdateWindow(hCover);
+
+        src = smokeCreateSurface(dd7, 32, 32, 32);
+        if (src == NULL) break;
+        if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL) break;
+        if (clipper->SetHWnd(0, hWnd) != DD_OK) break;
+        if (primary->SetClipper(clipper) != DD_OK) break;
+
+        if (!smokeFillSurface(src, 32, 0x00112233)) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        RECT clientScreen = { origin.x, origin.y, origin.x + 32, origin.y + 32 };
+        if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 0, 0, 0x00112233, "Occluded blit outside cover")) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "Occluded blit under cover")) break;
+        if (!smokeExpectPixel(primary, 32, 31, 31, 0x00112233, "Occluded blit after cover")) break;
+
+        if (smokeColorFill(primary, &clientScreen, 0x00AABBCC) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 0, 0, 0x00AABBCC, "Occluded fill outside cover")) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "Occluded fill under cover")) break;
+
+        // Move the cover window and check that the clip region follows it.
+        ::SetWindowPos(hCover, NULL, origin.x + 16, origin.y + 16, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00112233, "Moved cover old area visible")) break;
+        if (!smokeExpectPixel(primary, 32, 20, 20, 0x00445566, "Moved cover new area hidden")) break;
+
+        // Hiding the cover restores clipping on the next blit.
+        ::ShowWindow(hCover, SW_HIDE);
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00112233, "Hidden cover old area visible")) break;
+        if (!smokeExpectPixel(primary, 32, 20, 20, 0x00112233, "Hidden cover new area visible")) break;
+
+        // Show it again, then destroy it and check the next blit.
+        ::ShowWindow(hCover, SW_SHOWNOACTIVATE);
+        ::SetWindowPos(hCover, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 20, 20, 0x00445566, "Shown cover new area hidden")) break;
+
+        DestroyWindow(hCover);
+        hCover = NULL;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 20, 20, 0x00112233, "Destroyed cover new area visible")) break;
+
+        // An opaque layered window must still obscure the game window.
+        hCover = CreateWindowExA(WS_EX_LAYERED, windowClassName, "layered cover", WS_POPUP,
+            origin.x + 8, origin.y + 8, 16, 16, NULL, NULL, hInstance, NULL);
+        if (hCover == NULL) break;
+        if (!::SetLayeredWindowAttributes(hCover, 0, 255, LWA_ALPHA)) break;
+        ::SetWindowPos(hCover, HWND_TOPMOST, origin.x + 8, origin.y + 8, 16, 16,
+            SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        ::UpdateWindow(hCover);
+
+        if (!smokeFillSurface(src, 32, 0x00112233)) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 0, 0, 0x00112233, "Layered cover blit outside cover")) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "Layered cover blit under cover")) break;
+
+        if (smokeColorFill(primary, &clientScreen, 0x00AABBCC) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 0, 0, 0x00AABBCC, "Layered cover fill outside cover")) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "Layered cover fill under cover")) break;
+
+        DestroyWindow(hCover);
+        hCover = NULL;
+
+        // A WS_EX_TRANSPARENT layered overlay must not obscure the game window.
+        hCover = CreateWindowExA(WS_EX_LAYERED | WS_EX_TRANSPARENT, windowClassName,
+            "transparent overlay", WS_POPUP, origin.x + 8, origin.y + 8, 16, 16,
+            NULL, NULL, hInstance, NULL);
+        if (hCover == NULL) break;
+        if (!::SetLayeredWindowAttributes(hCover, 0, 128, LWA_ALPHA)) break;
+        ::SetWindowPos(hCover, HWND_TOPMOST, origin.x + 8, origin.y + 8, 16, 16,
+            SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        ::UpdateWindow(hCover);
+
+        if (!smokeFillSurface(src, 32, 0x00112233)) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 0, 0, 0x00112233, "Transparent overlay blit outside overlay")) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00112233, "Transparent overlay blit under overlay")) break;
+
+        if (smokeColorFill(primary, &clientScreen, 0x00AABBCC) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 0, 0, 0x00AABBCC, "Transparent overlay fill outside overlay")) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00AABBCC, "Transparent overlay fill under overlay")) break;
+
+        DestroyWindow(hCover);
+        hCover = NULL;
+
+        // Repeat with the cover window in another process.
+        char readyName[64];
+        char doneName[64];
+        snprintf(readyName, sizeof(readyName), "DxEmuSmokeCoverReady_%lu_%lu",
+            static_cast<unsigned long>(GetCurrentProcessId()),
+            static_cast<unsigned long>(GetTickCount()));
+        snprintf(doneName, sizeof(doneName), "DxEmuSmokeCoverDone_%lu_%lu",
+            static_cast<unsigned long>(GetCurrentProcessId()),
+            static_cast<unsigned long>(GetTickCount()));
+        hReady = CreateEventA(NULL, TRUE, FALSE, readyName);
+        hDone = CreateEventA(NULL, TRUE, FALSE, doneName);
+        if (hReady == NULL || hDone == NULL) break;
+
+        char exePath[MAX_PATH];
+        if (GetModuleFileNameA(NULL, exePath, sizeof(exePath)) == 0) break;
+        char commandLine[1024];
+        snprintf(commandLine, sizeof(commandLine),
+            "\"%s\" --window-cover-helper %ld %ld \"%s\" \"%s\"",
+            exePath, static_cast<long>(origin.x + 8), static_cast<long>(origin.y + 8),
+            readyName, doneName);
+
+        STARTUPINFOA startupInfo = {};
+        startupInfo.cb = sizeof(startupInfo);
+        PROCESS_INFORMATION processInfo = {};
+        if (!CreateProcessA(exePath, commandLine, NULL, NULL, FALSE, 0, NULL, NULL,
+            &startupInfo, &processInfo))
+            break;
+        CloseHandle(processInfo.hThread);
+        hChildProcess = processInfo.hProcess;
+        if (WaitForSingleObject(hReady, 10000) != WAIT_OBJECT_0)
+        {
+            fprintf(stderr, "FAIL CrossProcessOccluded cover helper did not start\n");
+            break;
+        }
+        HWND hRemoteCover = FindWindowA("DxEmuSmokeCrossProcessCoverWindow", "cover");
+        if (hRemoteCover == NULL)
+        {
+            fprintf(stderr, "FAIL CrossProcessOccluded cover window not found\n");
+            break;
+        }
+        DWORD coverProcessId = 0;
+        GetWindowThreadProcessId(hRemoteCover, &coverProcessId);
+        if (coverProcessId != processInfo.dwProcessId)
+        {
+            fprintf(stderr, "FAIL CrossProcessOccluded cover window is not from the helper process\n");
+            break;
+        }
+        ::SetWindowPos(hRemoteCover, HWND_TOPMOST, origin.x + 8, origin.y + 8, 16, 16,
+            SWP_SHOWWINDOW | SWP_NOACTIVATE);
+
+        if (!smokeFillSurface(src, 32, 0x00112233)) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 0, 0, 0x00112233, "CrossProcessOccluded blit outside cover")) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "CrossProcessOccluded blit under cover")) break;
+        if (!smokeExpectPixel(primary, 32, 31, 31, 0x00112233, "CrossProcessOccluded blit after cover")) break;
+
+        if (smokeColorFill(primary, &clientScreen, 0x00AABBCC) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 0, 0, 0x00AABBCC, "CrossProcessOccluded fill outside cover")) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "CrossProcessOccluded fill under cover")) break;
+
+        if (primary->SetClipper(NULL) != DD_OK) break;
+        if (clipper->Release() != 0) break;
+        clipper = NULL;
+        if (primary->Release() != 0) break;
+        primary = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (clipper != NULL) clipper->Release();
+    if (primary != NULL) primary->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    if (hChildProcess != NULL)
+    {
+        if (hDone != NULL) SetEvent(hDone);
+        if (WaitForSingleObject(hChildProcess, 5000) != WAIT_OBJECT_0)
+            TerminateProcess(hChildProcess, 1);
+        CloseHandle(hChildProcess);
+    }
+    if (hReady != NULL) CloseHandle(hReady);
+    if (hDone != NULL) CloseHandle(hDone);
+    if (hCover != NULL) DestroyWindow(hCover);
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int smokeExpectClipRect(IDirectDrawClipper* clipper, const RECT& expected, const char* label)
+{
+    DWORD required = 0;
+    if (clipper->GetClipList(NULL, NULL, &required) != DD_OK || required < sizeof(RGNDATAHEADER) + sizeof(RECT))
+    {
+        fprintf(stderr, "FAIL %s: size %lu\n", label, static_cast<unsigned long>(required));
+        return 0;
+    }
+
+    struct ClipBuffer
+    {
+        RGNDATAHEADER header;
+        RECT rects[16];
+    } data;
+    memset(&data, 0, sizeof(data));
+    DWORD size = sizeof(data);
+    if (clipper->GetClipList(NULL, reinterpret_cast<LPRGNDATA>(&data), &size) != DD_OK)
+    {
+        fprintf(stderr, "FAIL %s: GetClipList failed\n", label);
+        return 0;
+    }
+    if (data.header.nCount != 1 || data.rects[0].left != expected.left || data.rects[0].top != expected.top ||
+        data.rects[0].right != expected.right || data.rects[0].bottom != expected.bottom)
+    {
+        fprintf(stderr, "FAIL %s: count=%lu rect=%ld,%ld,%ld,%ld expected=%ld,%ld,%ld,%ld\n", label,
+            static_cast<unsigned long>(data.header.nCount),
+            static_cast<long>(data.rects[0].left), static_cast<long>(data.rects[0].top),
+            static_cast<long>(data.rects[0].right), static_cast<long>(data.rects[0].bottom),
+            static_cast<long>(expected.left), static_cast<long>(expected.top),
+            static_cast<long>(expected.right), static_cast<long>(expected.bottom));
+        return 0;
+    }
+    return 1;
+}
+
+static RECT smokeGetClientScreenRect(HWND hWnd)
+{
+    RECT client = {0};
+    ::GetClientRect(hWnd, &client);
+    POINT origin = {0, 0};
+    ::ClientToScreen(hWnd, &origin);
+    ::OffsetRect(&client, origin.x, origin.y);
+    return client;
+}
+
+static int testWindowClipperMove(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeWindowClipperMoveWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_POPUP,
+        0, 0, 32, 32, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    ShowWindow(hWnd, SW_SHOW);
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* primary = NULL;
+    IDirectDrawClipper* clipper = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 32;
+        desc.dwHeight = 32;
+        desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+        desc.ddpfPixelFormat.dwRBitMask = 0x00FF0000;
+        desc.ddpfPixelFormat.dwGBitMask = 0x0000FF00;
+        desc.ddpfPixelFormat.dwBBitMask = 0x000000FF;
+        if (FAILED(dd7->CreateSurface(&desc, &primary, NULL)) || primary == NULL) break;
+
+        ::SetWindowPos(hWnd, HWND_TOPMOST, 200, 160, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL) break;
+        if (clipper->SetHWnd(0, hWnd) != DD_OK) break;
+        if (primary->SetClipper(clipper) != DD_OK) break;
+
+        if (!smokeExpectClipRect(clipper, smokeGetClientScreenRect(hWnd), "Move initial clip list")) break;
+
+        // Consume any initial change flag before moving the window.
+        BOOL changed = FALSE;
+        if (clipper->IsClipListChanged(&changed) != DD_OK) break;
+
+        RECT windowRect = {0};
+        ::GetWindowRect(hWnd, &windowRect);
+        ::SetWindowPos(hWnd, NULL, windowRect.left + 60, windowRect.top + 40, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+
+        changed = FALSE;
+        if (clipper->IsClipListChanged(&changed) != DD_OK || !changed)
+        {
+            fprintf(stderr, "FAIL Move changed flag not set\n");
+            break;
+        }
+        changed = TRUE;
+        if (clipper->IsClipListChanged(&changed) != DD_OK || changed)
+        {
+            fprintf(stderr, "FAIL Move changed flag not cleared\n");
+            break;
+        }
+
+        if (!smokeExpectClipRect(clipper, smokeGetClientScreenRect(hWnd), "Move updated clip list")) break;
+
+        changed = TRUE;
+        if (clipper->IsClipListChanged(&changed) != DD_OK || changed)
+        {
+            fprintf(stderr, "FAIL Move changed flag after GetClipList\n");
+            break;
+        }
+
+        // Move again and check IsClipListChanged and GetClipList follow the window.
+        ::SetWindowPos(hWnd, NULL, windowRect.left - 30, windowRect.top + 50, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        changed = FALSE;
+        if (clipper->IsClipListChanged(&changed) != DD_OK || !changed)
+        {
+            fprintf(stderr, "FAIL Second move changed flag not set\n");
+            break;
+        }
+        if (!smokeExpectClipRect(clipper, smokeGetClientScreenRect(hWnd), "Second move clip list")) break;
+        changed = TRUE;
+        if (clipper->IsClipListChanged(&changed) != DD_OK || changed)
+        {
+            fprintf(stderr, "FAIL Second move changed flag after GetClipList\n");
+            break;
+        }
+
+        if (primary->SetClipper(NULL) != DD_OK) break;
+        if (clipper->Release() != 0) break;
+        clipper = NULL;
+        if (primary->Release() != 0) break;
+        primary = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (clipper != NULL) clipper->Release();
+    if (primary != NULL) primary->Release();
     if (dd7 != NULL) dd7->Release();
     DestroyWindow(hWnd);
     UnregisterClassA(windowClassName, hInstance);
@@ -5060,6 +5689,265 @@ static int testFlipClipper(HMODULE hModule)
     if (primary != NULL) primary->Release();
     if (src != NULL) src->Release();
     if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testClipListValidation(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeClipListValidationWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    IDirectDrawClipper* clipper = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        dst = smokeCreateSurface(dd7, 8, 8, 32);
+        if (dst == NULL) break;
+        if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL) break;
+        if (dst->SetClipper(clipper) != DD_OK) break;
+
+        struct { RGNDATAHEADER h; RECT r[1]; } data;
+        memset(&data, 0, sizeof(data));
+        data.h.dwSize = sizeof(RGNDATAHEADER);
+        data.h.iType = RDH_RECTANGLES;
+        data.h.nCount = 1;
+        data.h.nRgnSize = sizeof(RECT);
+
+        data.h.dwSize = sizeof(RGNDATAHEADER) - 1;
+        if (clipper->SetClipList(reinterpret_cast<LPRGNDATA>(&data), 0) != DDERR_INVALIDCLIPLIST) break;
+        data.h.dwSize = sizeof(RGNDATAHEADER);
+
+        data.h.iType = 0;
+        if (clipper->SetClipList(reinterpret_cast<LPRGNDATA>(&data), 0) != DDERR_INVALIDCLIPLIST) break;
+        data.h.iType = RDH_RECTANGLES;
+
+        data.h.nCount = 0xFFFFFFFFu;
+        data.h.nRgnSize = 0;
+        if (clipper->SetClipList(reinterpret_cast<LPRGNDATA>(&data), 0) != DDERR_INVALIDCLIPLIST) break;
+
+        data.h.nCount = 1;
+        data.h.nRgnSize = sizeof(RECT) - 1;
+        if (clipper->SetClipList(reinterpret_cast<LPRGNDATA>(&data), 0) != DDERR_INVALIDCLIPLIST) break;
+
+        data.h.nRgnSize = sizeof(RECT);
+        if (clipper->SetClipList(reinterpret_cast<LPRGNDATA>(&data), 1) != DDERR_INVALIDPARAMS) break;
+        if (clipper->SetClipList(NULL, 1) != DDERR_INVALIDPARAMS) break;
+        if (clipper->SetClipList(reinterpret_cast<LPRGNDATA>(&data), 0) != DD_OK) break;
+
+        // SetClipList is rejected while the clipper uses a window.
+        if (clipper->SetHWnd(0, hWnd) != DD_OK) break;
+        if (clipper->SetClipList(reinterpret_cast<LPRGNDATA>(&data), 0) != DDERR_CLIPPERISUSINGHWND) break;
+        if (clipper->SetClipList(NULL, 0) != DDERR_CLIPPERISUSINGHWND) break;
+        if (clipper->SetHWnd(0, NULL) != DD_OK) break;
+
+        if (dst->SetClipper(NULL) != DD_OK) break;
+        if (clipper->Release() != 0) break;
+        clipper = NULL;
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (clipper != NULL) clipper->Release();
+    if (dst != NULL) dst->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testClipperErrorCodes(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeClipperErrorCodesWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_POPUP,
+        0, 0, 32, 32, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    ShowWindow(hWnd, SW_SHOW);
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawClipper* clipper = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+        ::SetWindowPos(hWnd, HWND_TOPMOST, 240, 200, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+
+        if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL) break;
+
+        HWND gotHwnd = NULL;
+        if (clipper->GetHWnd(NULL) != DDERR_INVALIDPARAMS) { fprintf(stderr, "FAIL ClipperErrorCodes GetHWnd null\n"); break; }
+        if (clipper->GetHWnd(&gotHwnd) != DDERR_NOHWND) { fprintf(stderr, "FAIL ClipperErrorCodes GetHWnd unset\n"); break; }
+        if (clipper->SetHWnd(1, hWnd) != DDERR_INVALIDPARAMS) { fprintf(stderr, "FAIL ClipperErrorCodes SetHWnd flags\n"); break; }
+
+        DWORD size = 0;
+        if (clipper->GetClipList(NULL, NULL, &size) != DDERR_NOCLIPLIST)
+        { fprintf(stderr, "FAIL ClipperErrorCodes GetClipList no list\n"); break; }
+        if (clipper->GetClipList(NULL, NULL, NULL) != DDERR_INVALIDPARAMS)
+        { fprintf(stderr, "FAIL ClipperErrorCodes GetClipList null size\n"); break; }
+
+        if (clipper->SetHWnd(0, hWnd) != DD_OK) break;
+        if (clipper->GetHWnd(&gotHwnd) != DD_OK || gotHwnd != hWnd)
+        { fprintf(stderr, "FAIL ClipperErrorCodes GetHWnd\n"); break; }
+
+        size = 0;
+        if (clipper->GetClipList(NULL, NULL, &size) != DD_OK || size < sizeof(RGNDATAHEADER) + sizeof(RECT))
+        { fprintf(stderr, "FAIL ClipperErrorCodes GetClipList size\n"); break; }
+
+        struct { RGNDATAHEADER header; RECT rects[4]; } clip = {};
+        DWORD smallSize = sizeof(RGNDATAHEADER);
+        if (clipper->GetClipList(NULL, reinterpret_cast<LPRGNDATA>(&clip), &smallSize) != DDERR_REGIONTOOSMALL)
+        { fprintf(stderr, "FAIL ClipperErrorCodes GetClipList small\n"); break; }
+
+        struct { RGNDATAHEADER h; RECT r[1]; } list = {};
+        list.h.dwSize = sizeof(RGNDATAHEADER);
+        list.h.iType = RDH_RECTANGLES;
+        list.h.nCount = 1;
+        list.h.nRgnSize = sizeof(RECT);
+        list.r[0] = { 0, 0, 8, 8 };
+        if (clipper->SetClipList(reinterpret_cast<LPRGNDATA>(&list), 0) != DDERR_CLIPPERISUSINGHWND)
+        { fprintf(stderr, "FAIL ClipperErrorCodes SetClipList hwnd\n"); break; }
+
+        if (clipper->SetHWnd(0, NULL) != DD_OK) break;
+        if (clipper->GetHWnd(&gotHwnd) != DDERR_NOHWND)
+        { fprintf(stderr, "FAIL ClipperErrorCodes GetHWnd after clear\n"); break; }
+        if (clipper->SetClipList(reinterpret_cast<LPRGNDATA>(&list), 1) != DDERR_INVALIDPARAMS)
+        { fprintf(stderr, "FAIL ClipperErrorCodes SetClipList flags\n"); break; }
+
+        if (clipper->Release() != 0) break;
+        clipper = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (clipper != NULL) clipper->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testExclusiveFullscreenWindowClipper(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeExclusiveClipperWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_POPUP,
+        0, 0, 32, 32, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+    ShowWindow(hWnd, SW_SHOW);
+
+    HWND hChild = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE,
+        8, 8, 16, 16, hWnd, NULL, hInstance, NULL);
+    if (hChild == NULL) { DestroyWindow(hWnd); UnregisterClassA(windowClassName, hInstance); return 1; }
+    ShowWindow(hChild, SW_SHOW);
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* primary = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawClipper* clipper = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        if (FAILED(dd7->SetCooperativeLevel(hWnd, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN))) break;
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 32;
+        desc.dwHeight = 32;
+        desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+        desc.ddpfPixelFormat.dwRBitMask = 0x00FF0000;
+        desc.ddpfPixelFormat.dwGBitMask = 0x0000FF00;
+        desc.ddpfPixelFormat.dwBBitMask = 0x000000FF;
+        if (FAILED(dd7->CreateSurface(&desc, &primary, NULL)) || primary == NULL) break;
+
+        src = smokeCreateSurface(dd7, 32, 32, 32);
+        if (src == NULL) break;
+        if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL) break;
+        if (clipper->SetHWnd(0, hWnd) != DD_OK) break;
+        if (primary->SetClipper(clipper) != DD_OK) break;
+
+        if (!smokeFillSurface(src, 32, 0x00112233)) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+
+        // A window clipper must be ignored on the primary surface in exclusive fullscreen mode.
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00112233, "ExclusiveClipper under child")) break;
+
+        if (primary->SetClipper(NULL) != DD_OK) break;
+        if (clipper->Release() != 0) break;
+        clipper = NULL;
+        if (primary->Release() != 0) break;
+        primary = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (clipper != NULL) clipper->Release();
+    if (primary != NULL) primary->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    if (hChild != NULL) DestroyWindow(hChild);
     DestroyWindow(hWnd);
     UnregisterClassA(windowClassName, hInstance);
     return exitCode;
@@ -5807,6 +6695,11 @@ static int testInputForwardingAndCursor(HMODULE hModule)
 
 int main(int argc, char** argv)
 {
+    if ((argc >= 2) && (strcmp(argv[1], "--window-cover-helper") == 0))
+    {
+        return runWindowCoverHelper(argc, argv);
+    }
+
     if (argc < 2)
     {
         return 1;
@@ -5912,12 +6805,24 @@ int main(int argc, char** argv)
     if (testBlitClipper(hModule) != 0) { fprintf(stderr, "FAIL BlitClipper\n"); return 1; }
     fprintf(stderr, "WindowClipperPrimary\n"); fflush(stderr);
     if (testWindowClipperPrimary(hModule) != 0) { fprintf(stderr, "FAIL WindowClipperPrimary\n"); return 1; }
+    fprintf(stderr, "WindowClipperOffset\n"); fflush(stderr);
+    if (testWindowClipperOffset(hModule) != 0) { fprintf(stderr, "FAIL WindowClipperOffset\n"); return 1; }
+    fprintf(stderr, "WindowClipperOccluded\n"); fflush(stderr);
+    if (testWindowClipperOccluded(hModule) != 0) { fprintf(stderr, "FAIL WindowClipperOccluded\n"); return 1; }
+    fprintf(stderr, "WindowClipperMove\n"); fflush(stderr);
+    if (testWindowClipperMove(hModule) != 0) { fprintf(stderr, "FAIL WindowClipperMove\n"); return 1; }
     fprintf(stderr, "EmptyClipper\n"); fflush(stderr);
     if (testEmptyClipper(hModule) != 0) { fprintf(stderr, "FAIL EmptyClipper\n"); return 1; }
     fprintf(stderr, "ClipperFuzz\n"); fflush(stderr);
     if (testClipperFuzz(hModule) != 0) { fprintf(stderr, "FAIL ClipperFuzz\n"); return 1; }
     fprintf(stderr, "FlipClipper\n"); fflush(stderr);
     if (testFlipClipper(hModule) != 0) { fprintf(stderr, "FAIL FlipClipper\n"); return 1; }
+    fprintf(stderr, "ClipListValidation\n"); fflush(stderr);
+    if (testClipListValidation(hModule) != 0) { fprintf(stderr, "FAIL ClipListValidation\n"); return 1; }
+    fprintf(stderr, "ClipperErrorCodes\n"); fflush(stderr);
+    if (testClipperErrorCodes(hModule) != 0) { fprintf(stderr, "FAIL ClipperErrorCodes\n"); return 1; }
+    fprintf(stderr, "ExclusiveFullscreenWindowClipper\n"); fflush(stderr);
+    if (testExclusiveFullscreenWindowClipper(hModule) != 0) { fprintf(stderr, "FAIL ExclusiveFullscreenWindowClipper\n"); return 1; }
     fprintf(stderr, "ClipListFallback\n"); fflush(stderr);
     if (testClipListFallback(hModule) != 0) { fprintf(stderr, "FAIL ClipListFallback\n"); return 1; }
     fprintf(stderr, "DIBSectionFailure\n"); fflush(stderr);

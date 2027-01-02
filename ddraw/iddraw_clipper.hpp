@@ -39,6 +39,10 @@ public:
 
 	HRESULT initializeInternal(LPDIRECTDRAW lpDD, DWORD dwFlags);
 
+#if !DDRAW_PROXY
+	Bool isWindowClipper() const { return (m_hWnd != NULL) && (m_lpClipList == NULL); }
+#endif // !DDRAW_PROXY
+
 	DDrawDeclarePointerTables(LPDIRECTDRAWCLIPPER);
 
 private:
@@ -49,5 +53,7 @@ private:
 	LPRGNDATA m_lpClipList;
 	DWORD m_dwClipListSize;
 	BOOL m_bChanged;
+	WINDOWPLACEMENT m_windowPlacement;
+	BOOL m_bWindowPlacementValid;
 #endif // DDRAW_PROXY
 };

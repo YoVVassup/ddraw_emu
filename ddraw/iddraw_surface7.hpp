@@ -110,6 +110,7 @@ public:
 	Bool isBackbufferSurface() const;
 	Bool isOffscreenSurface() const;
 	Bool isPalettized() const;
+	CDirectDrawClipper* getEffectiveClipper() const;
 
 	LPDDPIXELFORMAT getPixelFormat();
 	const LPDDPIXELFORMAT getPixelFormat() const;

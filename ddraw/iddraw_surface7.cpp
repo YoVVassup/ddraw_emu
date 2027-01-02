@@ -2289,6 +2289,13 @@ Bool CDirectDrawSurface7::isPrimarySurface() const
 	return (hasCaps(DDSCAPS_PRIMARYSURFACE));
 }
 
+CDirectDrawClipper* CDirectDrawSurface7::getEffectiveClipper() const
+{
+	if (m_clipper != NULL && m_clipper->isWindowClipper() && ((m_directDraw->m_window.dwCoopLevelFlags & DDSCL_EXCLUSIVE) == DDSCL_EXCLUSIVE))
+		return NULL;
+	return m_clipper;
+}
+
 void CDirectDrawSurface7::renderFrameIfPrimary()
 {
 	if (isPrimarySurface() && !hasCaps(DDSCAPS_FLIP))
@@ -3812,8 +3819,9 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 	// Build the list of destination rectangles clipped by the surface clipper (if any).
 	const RECT rSurfaceBounds = {0, 0, LONG(targetWidth), LONG(targetHeight)};
 	RECT rFallbackClipRect = rDestRect;
+	CDirectDrawClipper* clipper = getEffectiveClipper();
 	ClipRectList clipRects;
-	clipRects.init(m_clipper, rFallbackClipRect);
+	clipRects.init(clipper, rFallbackClipRect);
 	DWORD dwClipRectCount = clipRects.dwCount;
 	RECT* lpClipRects = clipRects.lpRects;
 
@@ -4235,6 +4243,14 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		return DDERR_INVALIDPARAMS;
 	const DWORD dstPitch = m_ddSurfaceDesc2.lPitch;
 
+	// Windowed primary blits use screen coordinates; convert them to surface coordinates.
+	INT destOffsetX = 0, destOffsetY = 0;
+	if (isPrimarySurface() && ((m_directDraw->m_window.dwCoopLevelFlags & DDSCL_FULLSCREEN) != DDSCL_FULLSCREEN))
+	{
+		destOffsetX = -m_directDraw->m_window.backbuffer.iAdjX;
+		destOffsetY = -m_directDraw->m_window.backbuffer.iAdjY;
+	}
+
 	const D3D9RenderDeviceLock renderDeviceLock(m_directDraw);
 	if (!renderDeviceLock.acquired)
 		return DDERR_GENERIC;
@@ -4243,19 +4259,26 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 	if ((dwFlags & DDBLT_COLORFILL) == DDBLT_COLORFILL)
 	{
 		const DWORD fill = (lpDDBltFx != NULL) ? lpDDBltFx->dwFillColor : 0;
-		RECT r = lpDestRect ? *lpDestRect : bounds;
+		RECT r;
+		if (lpDestRect != NULL)
+		{
+			r = *lpDestRect;
+			::OffsetRect(&r, destOffsetX, destOffsetY);
+		}
+		else r = bounds;
 		if (!::IntersectRect(&r, &r, &bounds))
 			return DD_OK;
 
 		// Clip rectangles: the clipper's region, or the destination rectangle.
+		CDirectDrawClipper* clipper = getEffectiveClipper();
 		INT clipOffsetX = 0, clipOffsetY = 0;
-		if (m_clipper != NULL && isPrimarySurface() && ((m_directDraw->m_window.dwCoopLevelFlags & DDSCL_FULLSCREEN) != DDSCL_FULLSCREEN))
+		if (clipper != NULL && isPrimarySurface() && ((m_directDraw->m_window.dwCoopLevelFlags & DDSCL_FULLSCREEN) != DDSCL_FULLSCREEN))
 		{
 			clipOffsetX = -m_directDraw->m_window.backbuffer.iAdjX;
 			clipOffsetY = -m_directDraw->m_window.backbuffer.iAdjY;
 		}
 		ClipRectList clipRects;
-		clipRects.init(m_clipper, r, clipOffsetX, clipOffsetY);
+		clipRects.init(clipper, r, clipOffsetX, clipOffsetY);
 
 		// A color fill on a clipped surface must not touch a fully clipped area.
 		if (!clipRectsIntersectRect(clipRects.lpRects, clipRects.dwCount, r))
@@ -4305,17 +4328,24 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		dstKey = &lpDDBltFx->ddckDestColorkey;
 
 	const RECT sRect = lpSrcRect ? *lpSrcRect : RECT{0, 0, srcW, srcH};
-	const RECT dRect = lpDestRect ? *lpDestRect : bounds;
+	RECT dRect;
+	if (lpDestRect != NULL)
+	{
+		dRect = *lpDestRect;
+		::OffsetRect(&dRect, destOffsetX, destOffsetY);
+	}
+	else dRect = bounds;
 
 	// Clip rectangles: the clipper's region, or the destination rectangle.
+	CDirectDrawClipper* clipper = getEffectiveClipper();
 	INT clipOffsetX = 0, clipOffsetY = 0;
-	if (m_clipper != NULL && isPrimarySurface() && ((m_directDraw->m_window.dwCoopLevelFlags & DDSCL_FULLSCREEN) != DDSCL_FULLSCREEN))
+	if (clipper != NULL && isPrimarySurface() && ((m_directDraw->m_window.dwCoopLevelFlags & DDSCL_FULLSCREEN) != DDSCL_FULLSCREEN))
 	{
 		clipOffsetX = -m_directDraw->m_window.backbuffer.iAdjX;
 		clipOffsetY = -m_directDraw->m_window.backbuffer.iAdjY;
 	}
 	ClipRectList clipRects;
-	clipRects.init(m_clipper, dRect, clipOffsetX, clipOffsetY);
+	clipRects.init(clipper, dRect, clipOffsetX, clipOffsetY);
 
 	// A fully clipped blit must not touch the surface (no texture upload/download).
 	RECT clipTarget;

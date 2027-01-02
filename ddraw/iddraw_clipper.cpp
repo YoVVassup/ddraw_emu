@@ -40,6 +40,8 @@ CDirectDrawClipper::CDirectDrawClipper(CDirectDraw7* directDraw)
 	m_lpClipList = NULL;
 	m_dwClipListSize = 0;
 	m_bChanged = FALSE;
+	std::memset(&m_windowPlacement, 0, sizeof(m_windowPlacement));
+	m_bWindowPlacementValid = FALSE;
 
 	initializeInternal(reinterpret_cast<LPDIRECTDRAW>(directDraw), 0);
 #endif // DDRAW_PROXY
@@ -134,6 +136,91 @@ static void subtractWindowFromRegion(HRGN hRgn, HWND hWnd)
 	}
 }
 
+struct TopLevelClipContext
+{
+	HWND hRoot;
+	HRGN hRgn;
+};
+
+static BOOL CALLBACK subtractTopLevelWindowFromRegion(HWND hWnd, LPARAM lParam)
+{
+	TopLevelClipContext* context = reinterpret_cast<TopLevelClipContext*>(lParam);
+	if (hWnd == context->hRoot)
+		return FALSE;
+
+	if (!::IsWindowVisible(hWnd) || ::IsIconic(hWnd))
+		return TRUE;
+
+	// Transparent windows do not obscure lower windows. This skips our own
+	// render overlay, which is layered and has WS_EX_TRANSPARENT.
+	const LONG_PTR exStyle = ::GetWindowLongPtrA(hWnd, GWL_EXSTYLE);
+	if ((exStyle & WS_EX_TRANSPARENT) != 0)
+		return TRUE;
+
+	RECT rcWindow = {0};
+	if (!::GetWindowRect(hWnd, &rcWindow))
+		return TRUE;
+
+	HRGN hWindowRgn = ::CreateRectRgn(0, 0, 0, 0);
+	if (hWindowRgn == NULL)
+		return TRUE;
+
+	if (::GetWindowRgn(hWnd, hWindowRgn) != ERROR)
+	{
+		::OffsetRgn(hWindowRgn, rcWindow.left, rcWindow.top);
+	}
+	else
+	{
+		::SetRectRgn(hWindowRgn, rcWindow.left, rcWindow.top, rcWindow.right, rcWindow.bottom);
+	}
+
+	::CombineRgn(context->hRgn, context->hRgn, hWindowRgn, RGN_DIFF);
+	::DeleteObject(hWindowRgn);
+	return TRUE;
+}
+
+static HRGN createWindowClipRegion(HWND hWnd)
+{
+	RECT rcClient = {0};
+	::GetClientRect(hWnd, &rcClient);
+	POINT ptClient = {0, 0};
+	::ClientToScreen(hWnd, &ptClient);
+	::OffsetRect(&rcClient, ptClient.x, ptClient.y);
+
+	HRGN hRgn = ::CreateRectRgn(rcClient.left, rcClient.top, rcClient.right, rcClient.bottom);
+	if (hRgn == NULL)
+		return NULL;
+
+	// Clip to the virtual screen, like DDrawCompat and real DirectDraw.
+	const int virtualLeft = ::GetSystemMetrics(SM_XVIRTUALSCREEN);
+	const int virtualTop = ::GetSystemMetrics(SM_YVIRTUALSCREEN);
+	const int virtualWidth = ::GetSystemMetrics(SM_CXVIRTUALSCREEN);
+	const int virtualHeight = ::GetSystemMetrics(SM_CYVIRTUALSCREEN);
+	HRGN hScreenRgn = ::CreateRectRgn(virtualLeft, virtualTop,
+		virtualLeft + virtualWidth, virtualTop + virtualHeight);
+	if (hScreenRgn != NULL)
+	{
+		::CombineRgn(hRgn, hRgn, hScreenRgn, RGN_AND);
+		::DeleteObject(hScreenRgn);
+	}
+
+	// Exclude opaque top-level windows in front of the clipper window.
+	TopLevelClipContext context;
+	context.hRoot = ::GetAncestor(hWnd, GA_ROOT);
+	context.hRgn = hRgn;
+	if (context.hRoot != NULL)
+		::EnumWindows(subtractTopLevelWindowFromRegion, reinterpret_cast<LPARAM>(&context));
+
+	return hRgn;
+}
+
+static BOOL getWindowPlacement(HWND hWnd, WINDOWPLACEMENT* placement)
+{
+	std::memset(placement, 0, sizeof(WINDOWPLACEMENT));
+	placement->length = sizeof(WINDOWPLACEMENT);
+	return (hWnd != NULL) && (::GetWindowPlacement(hWnd, placement) != FALSE);
+}
+
 HRESULT STDCALL CDirectDrawClipper::GetClipList(LPRECT lpRect, LPRGNDATA lpClipList, LPDWORD lpdwSize)
 {
 	DDrawMethodProlog(lpRect, lpClipList, lpdwSize);
@@ -163,14 +250,9 @@ HRESULT STDCALL CDirectDrawClipper::GetClipList(LPRECT lpRect, LPRGNDATA lpClipL
 	}
 	else if (m_hWnd != NULL)
 	{
-		// DirectDraw clips blits to a window clipper by the client area of the window
-		// (in screen coordinates), excluding visible child windows.
-		RECT rcClient = {0};
-		::GetClientRect(m_hWnd, &rcClient);
-		POINT ptClient = {0, 0};
-		::ClientToScreen(m_hWnd, &ptClient);
-		::OffsetRect(&rcClient, ptClient.x, ptClient.y);
-		hRgn = ::CreateRectRgn(rcClient.left, rcClient.top, rcClient.right, rcClient.bottom);
+		// DirectDraw clips to the visible part of the window client area (in screen
+		// coordinates), excluding visible child windows.
+		hRgn = createWindowClipRegion(m_hWnd);
 
 		if (hRgn != NULL)
 		{
@@ -196,6 +278,10 @@ HRESULT STDCALL CDirectDrawClipper::GetClipList(LPRECT lpRect, LPRGNDATA lpClipL
 	{
 		hResult = DDERR_INVALIDPARAMS;
 	}
+	else if ((m_lpClipList == NULL) && (m_hWnd == NULL))
+	{
+		hResult = DDERR_NOCLIPLIST;
+	}
 	else if (lpClipList == NULL)
 	{
 		*lpdwSize = dwRequiredSize;
@@ -204,7 +290,7 @@ HRESULT STDCALL CDirectDrawClipper::GetClipList(LPRECT lpRect, LPRGNDATA lpClipL
 	else if (*lpdwSize < dwRequiredSize)
 	{
 		*lpdwSize = dwRequiredSize;
-		hResult = DDERR_INVALIDPARAMS;
+		hResult = DDERR_REGIONTOOSMALL;
 	}
 	else
 	{
@@ -267,6 +353,16 @@ HRESULT STDCALL CDirectDrawClipper::GetClipList(LPRECT lpRect, LPRGNDATA lpClipL
 			}
 		}
 
+		if ((m_hWnd != NULL) && (m_lpClipList == NULL))
+		{
+			WINDOWPLACEMENT placement;
+			if (getWindowPlacement(m_hWnd, &placement))
+			{
+				m_windowPlacement = placement;
+				m_bWindowPlacementValid = TRUE;
+			}
+		}
+
 		m_bChanged = FALSE;
 		*lpdwSize = dwRequiredSize;
 		hResult = DD_OK;
@@ -292,12 +388,19 @@ HRESULT STDCALL CDirectDrawClipper::GetHWnd(HWND FAR *lphWnd)
 #if DDRAW_PROXY
 	hResult = DDrawCallMethod(GetHWnd)(lphWnd);
 #else
-	if (lphWnd != NULL)
+	if (lphWnd == NULL)
+	{
+		hResult = DDERR_INVALIDPARAMS;
+	}
+	else if (m_hWnd == NULL)
+	{
+		hResult = DDERR_NOHWND;
+	}
+	else
 	{
 		*lphWnd = m_hWnd;
-
 		hResult = DD_OK;
-	} else hResult = DDERR_INVALIDPARAMS;
+	}
 #endif // DDRAW_PROXY
 
 	DDrawMethodEpilog(hResult);
@@ -332,6 +435,17 @@ HRESULT STDCALL CDirectDrawClipper::IsClipListChanged(BOOL FAR *lpbChanged)
 #else
 	if (lpbChanged != NULL)
 	{
+		if ((m_hWnd != NULL) && (m_lpClipList == NULL) && m_bWindowPlacementValid)
+		{
+			WINDOWPLACEMENT placement;
+			if (getWindowPlacement(m_hWnd, &placement) &&
+				(std::memcmp(&placement, &m_windowPlacement, sizeof(WINDOWPLACEMENT)) != 0))
+			{
+				m_windowPlacement = placement;
+				m_bChanged = TRUE;
+			}
+		}
+
 		*lpbChanged = m_bChanged ? TRUE : FALSE;
 		m_bChanged = FALSE;
 		hResult = DD_OK;
@@ -350,7 +464,15 @@ HRESULT STDCALL CDirectDrawClipper::SetClipList(LPRGNDATA lpClipList, DWORD dwFl
 #if DDRAW_PROXY
 	hResult = DDrawCallMethod(SetClipList)(lpClipList, dwFlags);
 #else
-	if (lpClipList == NULL)
+	if (dwFlags != 0)
+	{
+		hResult = DDERR_INVALIDPARAMS;
+	}
+	else if (m_hWnd != NULL)
+	{
+		hResult = DDERR_CLIPPERISUSINGHWND;
+	}
+	else if (lpClipList == NULL)
 	{
 		if (m_lpClipList != NULL)
 		{
@@ -363,7 +485,18 @@ HRESULT STDCALL CDirectDrawClipper::SetClipList(LPRGNDATA lpClipList, DWORD dwFl
 	}
 	else
 	{
-		DWORD dwSize = lpClipList->rdh.dwSize + lpClipList->rdh.nCount * sizeof(RECT);
+		const DWORD dwMaxRects = (0xFFFFFFFFu - sizeof(RGNDATAHEADER)) / sizeof(RECT);
+		if ((lpClipList->rdh.dwSize != sizeof(RGNDATAHEADER)) ||
+			(lpClipList->rdh.iType != RDH_RECTANGLES) ||
+			(lpClipList->rdh.nCount > dwMaxRects) ||
+			(lpClipList->rdh.nRgnSize != lpClipList->rdh.nCount * sizeof(RECT)))
+		{
+			hResult = DDERR_INVALIDCLIPLIST;
+			DDrawMethodEpilog(hResult);
+			return hResult;
+		}
+
+		DWORD dwSize = sizeof(RGNDATAHEADER) + lpClipList->rdh.nCount * sizeof(RECT);
 
 		if (m_lpClipList != NULL)
 		{
@@ -400,19 +533,27 @@ HRESULT STDCALL CDirectDrawClipper::SetHWnd(DWORD dwFlags, HWND hWnd)
 #if DDRAW_PROXY
 	hResult = DDrawCallMethod(SetHWnd)(dwFlags, hWnd);
 #else
-	m_hWnd = hWnd;
-	m_bChanged = TRUE;
-
-	// If a clip list was previously set explicitly, keep it; otherwise generate
-	// a single-rectangle list from the window on demand in GetClipList.
-	if (m_lpClipList != NULL)
+	if (dwFlags != 0)
 	{
-		std::free(m_lpClipList);
-		m_lpClipList = NULL;
-		m_dwClipListSize = 0;
+		hResult = DDERR_INVALIDPARAMS;
 	}
+	else
+	{
+		m_hWnd = hWnd;
+		m_bChanged = TRUE;
+		m_bWindowPlacementValid = getWindowPlacement(hWnd, &m_windowPlacement) ? TRUE : FALSE;
 
-	hResult = DD_OK;
+		// If a clip list was previously set explicitly, keep it; otherwise generate
+		// a single-rectangle list from the window on demand in GetClipList.
+		if (m_lpClipList != NULL)
+		{
+			std::free(m_lpClipList);
+			m_lpClipList = NULL;
+			m_dwClipListSize = 0;
+		}
+
+		hResult = DD_OK;
+	}
 #endif // DDRAW_PROXY
 
 	DDrawMethodEpilog(hResult);
