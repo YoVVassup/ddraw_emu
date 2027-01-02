@@ -3984,8 +3984,8 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 		{
 			glBindTexture(GL_TEXTURE_2D, tempCopyTextureId); DDrawGLCheckError();
 
-			const GLenum minFilter = (config.graphics.rendering.texture.minFilter == 0) ? GL_NEAREST : GL_LINEAR;
-			const GLenum magFilter = (config.graphics.rendering.texture.magFilter == 0) ? GL_NEAREST : GL_LINEAR;
+			const GLenum minFilter = GL_NEAREST;
+			const GLenum magFilter = GL_NEAREST;
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter); DDrawGLCheckError();
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter); DDrawGLCheckError();
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); DDrawGLCheckError();
