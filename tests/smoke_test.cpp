@@ -4875,6 +4875,27 @@ static int testBlitClipper(HMODULE hModule)
     return exitCode;
 }
 
+static int smokeExpectClipListChanged(IDirectDrawClipper* clipper, BOOL expected, const char* label)
+{
+    BOOL changed = expected ? FALSE : TRUE;
+    HRESULT hr = clipper->IsClipListChanged(&changed);
+    if (hr != DD_OK || changed != expected)
+    {
+        fprintf(stderr, "FAIL %s: IsClipListChanged hr=0x%08lx changed=%d expected=%d\n",
+            label, static_cast<unsigned long>(hr), changed ? 1 : 0, expected ? 1 : 0);
+        return 0;
+    }
+    return 1;
+}
+
+static int smokeExpectClipListChangeAndClear(IDirectDrawClipper* clipper, const char* label)
+{
+    char clearLabel[128];
+    if (!smokeExpectClipListChanged(clipper, TRUE, label)) return 0;
+    snprintf(clearLabel, sizeof(clearLabel), "%s cleared", label);
+    return smokeExpectClipListChanged(clipper, FALSE, clearLabel);
+}
+
 static int testWindowClipperPrimary(HMODULE hModule)
 {
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
@@ -4944,6 +4965,40 @@ static int testWindowClipperPrimary(HMODULE hModule)
         if (!smokeExpectPixel(primary, 32, 0, 0, 0x00112233, "Window clipper primary outside child")) break;
         // A pixel under the visible child window should keep the destination color.
         if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "Window clipper primary under child")) break;
+
+        if (!smokeExpectClipListChanged(clipper, FALSE, "Child initial unchanged")) break;
+
+        // Move the child window and check that the clip list follows it.
+        ::SetWindowPos(hChild, NULL, 16, 16, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!smokeExpectClipListChangeAndClear(clipper, "Child moved")) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00112233, "Child moved old area visible")) break;
+        if (!smokeExpectPixel(primary, 32, 20, 20, 0x00445566, "Child moved new area hidden")) break;
+
+        // Hiding the child restores drawing under it.
+        ::ShowWindow(hChild, SW_HIDE);
+        if (!smokeExpectClipListChangeAndClear(clipper, "Child hidden")) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 20, 20, 0x00112233, "Child hidden area visible")) break;
+
+        // Show the child again, verify clipping, then destroy it.
+        ::ShowWindow(hChild, SW_SHOWNOACTIVATE);
+        ::SetWindowPos(hChild, NULL, 8, 8, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!smokeExpectClipListChangeAndClear(clipper, "Child shown")) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "Child shown area hidden")) break;
+
+        DestroyWindow(hChild);
+        hChild = NULL;
+        if (!smokeExpectClipListChangeAndClear(clipper, "Child destroyed")) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00112233, "Child destroyed area visible")) break;
 
         if (primary->SetClipper(NULL) != DD_OK) break;
         if (clipper->Release() != 0) break;
@@ -5181,27 +5236,6 @@ static int runWindowCoverHelper(int argc, char** argv)
     CloseHandle(hReady);
     CloseHandle(hDone);
     return exitCode;
-}
-
-static int smokeExpectClipListChanged(IDirectDrawClipper* clipper, BOOL expected, const char* label)
-{
-    BOOL changed = expected ? FALSE : TRUE;
-    HRESULT hr = clipper->IsClipListChanged(&changed);
-    if (hr != DD_OK || changed != expected)
-    {
-        fprintf(stderr, "FAIL %s: IsClipListChanged hr=0x%08lx changed=%d expected=%d\n",
-            label, static_cast<unsigned long>(hr), changed ? 1 : 0, expected ? 1 : 0);
-        return 0;
-    }
-    return 1;
-}
-
-static int smokeExpectClipListChangeAndClear(IDirectDrawClipper* clipper, const char* label)
-{
-    char clearLabel[128];
-    if (!smokeExpectClipListChanged(clipper, TRUE, label)) return 0;
-    snprintf(clearLabel, sizeof(clearLabel), "%s cleared", label);
-    return smokeExpectClipListChanged(clipper, FALSE, clearLabel);
 }
 
 static int testWindowClipperOccluded(HMODULE hModule)
