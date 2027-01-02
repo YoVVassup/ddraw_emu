@@ -4157,6 +4157,13 @@ typedef BOOL (WINAPI *ResetD3D9DeviceProc)();
 
 static int testD3D9DeviceReset(HMODULE hModule)
 {
+    if (getenv("DDRAW_D3D9_REF") != NULL)
+    {
+        fprintf(stderr, "SKIP D3D9DeviceReset (REF/headless)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     ResetD3D9DeviceProc resetDevice = reinterpret_cast<ResetD3D9DeviceProc>(
