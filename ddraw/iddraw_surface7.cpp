@@ -4119,6 +4119,7 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 
 			// set color key uniforms
 			static ShaderInfo::UniformName colorKeyNameList[] = {ShaderInfo::UniformSrcColorKey, ShaderInfo::UniformDestColorKey};
+			static ShaderInfo::UniformName colorKeyHighNameList[] = {ShaderInfo::UniformSrcColorKeyHigh, ShaderInfo::UniformDestColorKeyHigh};
 			const LPDDCOLORKEY colorKeyList[] = {lpDDSrcColorKey, lpDDDestColorKey};
 			const CDirectDrawSurface7* surfaceList[] = {sourceSurface, this};
 
@@ -4128,25 +4129,44 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 				if (lpDDColorKey == NULL)
 					continue;
 
-				const GLProgram::LocationType location = shaderInfo->getUniformLocation(colorKeyNameList[i]);
-				if (location == GLProgram::InvalidLocation)
-					continue;
-
 				const CDirectDrawSurface7* surface = surfaceList[i];
 
 				const DWORD dwColorLow = lpDDColorKey->dwColorSpaceLowValue;
-				//const DWORD dwColorHigh = lpDDColorKey->dwColorSpaceHighValue;
+				const DWORD dwColorHigh = lpDDColorKey->dwColorSpaceHighValue;
 
-				GLProgram::Param4f colorKey;
-				if (surface->isPalettized())
+				// low
 				{
-					colorKey.v[0] = 0.0f;
-					colorKey.v[1] = 0.0f;
-					colorKey.v[2] = 0.0f;
-					colorKey.v[3] = Int32f(dwColorLow) / 255.0f;
-				} else surface->unpackColor(dwColorLow, colorKey.v[0], colorKey.v[1], colorKey.v[2], colorKey.v[3]);
+					const GLProgram::LocationType location = shaderInfo->getUniformLocation(colorKeyNameList[i]);
+					if (location != GLProgram::InvalidLocation)
+					{
+						GLProgram::Param4f colorKey;
+						if (surface->isPalettized())
+						{
+							colorKey.v[0] = 0.0f;
+							colorKey.v[1] = 0.0f;
+							colorKey.v[2] = 0.0f;
+							colorKey.v[3] = Int32f(dwColorLow) / 255.0f;
+						} else surface->unpackColor(dwColorLow, colorKey.v[0], colorKey.v[1], colorKey.v[2], colorKey.v[3]);
+						shaderProgram->setUniform4f(location, colorKey);
+					}
+				}
 
-				shaderProgram->setUniform4f(location, colorKey);
+				// high
+				{
+					const GLProgram::LocationType location = shaderInfo->getUniformLocation(colorKeyHighNameList[i]);
+					if (location != GLProgram::InvalidLocation)
+					{
+						GLProgram::Param4f colorKey;
+						if (surface->isPalettized())
+						{
+							colorKey.v[0] = 0.0f;
+							colorKey.v[1] = 0.0f;
+							colorKey.v[2] = 0.0f;
+							colorKey.v[3] = Int32f(dwColorHigh) / 255.0f;
+						} else surface->unpackColor(dwColorHigh, colorKey.v[0], colorKey.v[1], colorKey.v[2], colorKey.v[3]);
+						shaderProgram->setUniform4f(location, colorKey);
+					}
+				}
 			}
 
 			// set flags

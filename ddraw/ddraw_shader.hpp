@@ -18,6 +18,7 @@ public:
 		UniformSrcTexture,
 		UniformSrcPalette,
 		UniformSrcColorKey,
+		UniformSrcColorKeyHigh,
 		UniformSrcBorder,
 		UniformSrcBorderSizes,
 
@@ -25,6 +26,7 @@ public:
 		UniformDestTexture,
 		UniformDestPalette,
 		UniformDestColorKey,
+		UniformDestColorKeyHigh,
 		UniformDestBorder,
 		UniformDestBorderSizes,
 

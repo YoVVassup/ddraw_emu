@@ -4954,6 +4954,86 @@ static int testBltOverlapReverse(HMODULE hModule)
     return exitCode;
 }
 
+static int testBltColorKeyRange(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeBlitColorKeyRangeWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        src = smokeCreateSurface(dd7, 8, 8, 32);
+        dst = smokeCreateSurface(dd7, 8, 8, 32);
+        if (src == NULL || dst == NULL) break;
+
+        if (!smokeFillSurface(src, 32, 0x00000020)) break;
+        if (!smokeWritePixel(src, 0, 0, 32, 0x00000005)) break;
+        if (!smokeWritePixel(src, 1, 0, 32, 0x0000000F)) break;
+        if (!smokeWritePixel(src, 2, 0, 32, 0x00000020)) break;
+
+        DDCOLORKEY srcKey = {};
+        srcKey.dwColorSpaceLowValue = 0x00000000;
+        srcKey.dwColorSpaceHighValue = 0x00000010;
+        if (src->SetColorKey(DDCKEY_SRCBLT, &srcKey) != DD_OK) break;
+
+        if (!smokeFillSurface(dst, 32, 0x00808080)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL) != DD_OK) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x00808080, "SrcKeyRange key0")) break;
+        if (!smokeExpectPixelExact(dst, 32, 1, 0, 0x00808080, "SrcKeyRange key1")) break;
+        if (!smokeExpectPixel(dst, 32, 2, 0, 0x00000020, "SrcKeyRange copy")) break;
+
+        DDCOLORKEY dstKey = {};
+        dstKey.dwColorSpaceLowValue = 0x00808080;
+        dstKey.dwColorSpaceHighValue = 0x00808080;
+        if (dst->SetColorKey(DDCKEY_DESTBLT, &dstKey) != DD_OK) break;
+        if (!smokeFillSurface(src, 32, 0x00000030)) break;
+        if (!smokeFillSurface(dst, 32, 0x00404040)) break;
+        if (!smokeWritePixel(dst, 0, 0, 32, 0x00808080)) break;
+        if (!smokeWritePixel(dst, 5, 5, 32, 0x00808080)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYDEST, NULL) != DD_OK) break;
+        if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x00808080, "DestKeyRange key0")) break;
+        if (!smokeExpectPixelExact(dst, 32, 5, 5, 0x00808080, "DestKeyRange key1")) break;
+        if (!smokeExpectPixel(dst, 32, 1, 0, 0x00000030, "DestKeyRange copy")) break;
+
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (dst != NULL) dst->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
 static int testBlitRectClipping(HMODULE hModule)
 {
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
@@ -7367,6 +7447,8 @@ int main(int argc, char** argv)
     if (testBltNullRects(hModule) != 0) { fprintf(stderr, "FAIL BltNullRects\n"); return 1; }
     fprintf(stderr, "BltOverlapReverse\n"); fflush(stderr);
     if (testBltOverlapReverse(hModule) != 0) { fprintf(stderr, "FAIL BltOverlapReverse\n"); return 1; }
+    fprintf(stderr, "BltColorKeyRange\n"); fflush(stderr);
+    if (testBltColorKeyRange(hModule) != 0) { fprintf(stderr, "FAIL BltColorKeyRange\n"); return 1; }
     fprintf(stderr, "BlitClipper\n"); fflush(stderr);
     if (testBlitClipper(hModule) != 0) { fprintf(stderr, "FAIL BlitClipper\n"); return 1; }
     fprintf(stderr, "WindowClipperPrimary\n"); fflush(stderr);

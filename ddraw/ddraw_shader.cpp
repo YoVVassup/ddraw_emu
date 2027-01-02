@@ -13,6 +13,7 @@ const Char* ShaderInfo::UniformNameStrings[MaxLocations] =
 	"SrcTexture",
 	"SrcPalette",
 	"SrcColorKey",
+	"SrcColorKeyHigh",
 	"SrcBorder",
 	"SrcBorderSizes",
 
@@ -20,6 +21,7 @@ const Char* ShaderInfo::UniformNameStrings[MaxLocations] =
 	"DestTexture",
 	"DestPalette",
 	"DestColorKey",
+	"DestColorKeyHigh",
 	"DestBorder",
 	"DestBorderSizes"
 };
