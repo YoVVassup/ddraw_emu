@@ -7475,7 +7475,7 @@ static int testDIBSectionFailure(HMODULE hModule)
     windowClass.lpfnWndProc = DefWindowProcA;
     windowClass.hInstance = hInstance;
     windowClass.lpszClassName = windowClassName;
-    if (RegisterClassA(&windowClass) == 0) return 1;
+    if (RegisterClassA(&windowClass) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return 1;
 
     HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
