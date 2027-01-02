@@ -3114,23 +3114,6 @@ extern "C" BOOL STDCALL DDrawEmuTestGetD3D9PresentParams(DWORD* windowed, DWORD*
 }
 #endif // !DDRAW_PROXY
 
-extern "C" DWORD STDCALL DDrawEmuTestGetWindowPixel(HWND hWnd)
-{
-    if (hWnd == NULL)
-        return 0;
-
-    InvalidateRect(hWnd, NULL, FALSE);
-    UpdateWindow(hWnd);
-
-    HDC hDC = GetDC(hWnd);
-    if (hDC == NULL)
-        return 0;
-
-    COLORREF color = GetPixel(hDC, 0, 0);
-    ReleaseDC(hWnd, hDC);
-
-    return (DWORD)(((color & 0xFF) << 16) | (color & 0xFF00) | ((color >> 16) & 0xFF));
-}
 
 Bool CDirectDraw7::acquireRenderDevice(Int32u deviceIndex)
 {
