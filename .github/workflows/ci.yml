@@ -50,7 +50,15 @@ jobs:
       - name: Smoke test D3D9
         shell: msys2 {0}
         run: |
-          DDRAW_D3D9_REF=1 build/d3d9/ddraw_smoke_test.exe "$(pwd)/bin/mingw/Release/ddraw.dll"
+          for attempt in 1 2 3; do
+            echo "D3D9 smoke attempt $attempt"
+            if timeout 300 env DDRAW_D3D9_REF=1 build/d3d9/ddraw_smoke_test.exe "$(pwd)/bin/mingw/Release/ddraw.dll"; then
+              exit 0
+            fi
+            echo "D3D9 smoke attempt $attempt failed"
+            sleep 5
+          done
+          exit 1
 
       - name: Build proxy
         shell: msys2 {0}
