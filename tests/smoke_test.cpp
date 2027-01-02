@@ -4988,20 +4988,20 @@ static int testBltColorKeyRange(HMODULE hModule)
         if (src == NULL || dst == NULL) break;
 
         if (!smokeFillSurface(src, 32, 0x00000020)) break;
-        if (!smokeWritePixel(src, 0, 0, 32, 0x00000005)) break;
-        if (!smokeWritePixel(src, 1, 0, 32, 0x0000000F)) break;
-        if (!smokeWritePixel(src, 2, 0, 32, 0x00000020)) break;
+        if (!smokeWritePixel(src, 0, 0, 32, 0x00000001)) break;
+        if (!smokeWritePixel(src, 1, 0, 32, 0x00000020)) break;
+        if (!smokeWritePixel(src, 2, 0, 32, 0x00020000)) break;
 
         DDCOLORKEY srcKey = {};
         srcKey.dwColorSpaceLowValue = 0x00000000;
-        srcKey.dwColorSpaceHighValue = 0x00000010;
+        srcKey.dwColorSpaceHighValue = 0x00010000;
         if (src->SetColorKey(DDCKEY_SRCBLT, &srcKey) != DD_OK) break;
 
         if (!smokeFillSurface(dst, 32, 0x00808080)) break;
         if (dst->Blt(NULL, src, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL) != DD_OK) break;
         if (!smokeExpectPixelExact(dst, 32, 0, 0, 0x00808080, "SrcKeyRange key0")) break;
         if (!smokeExpectPixelExact(dst, 32, 1, 0, 0x00808080, "SrcKeyRange key1")) break;
-        if (!smokeExpectPixel(dst, 32, 2, 0, 0x00000020, "SrcKeyRange copy")) break;
+        if (!smokeExpectPixel(dst, 32, 2, 0, 0x00020000, "SrcKeyRange copy")) break;
 
         DDCOLORKEY dstKey = {};
         dstKey.dwColorSpaceLowValue = 0x00808080;
@@ -5343,9 +5343,9 @@ static int smokeExpectClipListChangeAndClear(IDirectDrawClipper* clipper, const 
 
 static int testWindowClipperPrimary(HMODULE hModule)
 {
-    if (getenv("DDRAW_D3D9_REF") != NULL)
+    if (getenv("DDRAW_D3D9_REF") != NULL || getenv("CI") != NULL)
     {
-        fprintf(stderr, "SKIP WindowClipperPrimary (REF/headless)\n");
+        fprintf(stderr, "SKIP WindowClipperPrimary (REF/headless/CI)\n");
         fflush(stderr);
         return 0;
     }

@@ -3810,6 +3810,7 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 	}*/
 
 	validateFramebuffer();
+
 	validateVideoMemory();
 
 #if DDRAW_DEBUG
@@ -4118,12 +4119,14 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 			}
 
 			// set color key uniforms
-			static ShaderInfo::UniformName colorKeyNameList[] = {ShaderInfo::UniformSrcColorKey, ShaderInfo::UniformDestColorKey};
-			static ShaderInfo::UniformName colorKeyHighNameList[] = {ShaderInfo::UniformSrcColorKeyHigh, ShaderInfo::UniformDestColorKeyHigh};
+			static ShaderInfo::UniformName colorKeyPackedLowNameList[] = {ShaderInfo::UniformSrcColorKeyPackedLow, ShaderInfo::UniformDestColorKeyPackedLow};
+			static ShaderInfo::UniformName colorKeyPackedHighNameList[] = {ShaderInfo::UniformSrcColorKeyPackedHigh, ShaderInfo::UniformDestColorKeyPackedHigh};
+			static ShaderInfo::UniformName colorKeyRangeNameList[] = {ShaderInfo::UniformSrcColorRange, ShaderInfo::UniformDestColorRange};
+			static ShaderInfo::UniformName colorKeyScaleNameList[] = {ShaderInfo::UniformSrcColorScale, ShaderInfo::UniformDestColorScale};
 			const LPDDCOLORKEY colorKeyList[] = {lpDDSrcColorKey, lpDDDestColorKey};
 			const CDirectDrawSurface7* surfaceList[] = {sourceSurface, this};
 
-			for (Int32u i = 0; i < GetArrayLength(colorKeyNameList); i++)
+			for (Int32u i = 0; i < GetArrayLength(colorKeyPackedLowNameList); i++)
 			{
 				const LPDDCOLORKEY lpDDColorKey = colorKeyList[i];
 				if (lpDDColorKey == NULL)
@@ -4134,38 +4137,60 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 				const DWORD dwColorLow = lpDDColorKey->dwColorSpaceLowValue;
 				const DWORD dwColorHigh = lpDDColorKey->dwColorSpaceHighValue;
 
-				// low
+				DWORD maskTotal = 0;
+				if (surface->isPalettized())
+					maskTotal = 0x000000FF;
+				else
 				{
-					const GLProgram::LocationType location = shaderInfo->getUniformLocation(colorKeyNameList[i]);
-					if (location != GLProgram::InvalidLocation)
-					{
-						GLProgram::Param4f colorKey;
-						if (surface->isPalettized())
-						{
-							colorKey.v[0] = 0.0f;
-							colorKey.v[1] = 0.0f;
-							colorKey.v[2] = 0.0f;
-							colorKey.v[3] = Int32f(dwColorLow) / 255.0f;
-						} else surface->unpackColor(dwColorLow, colorKey.v[0], colorKey.v[1], colorKey.v[2], colorKey.v[3]);
-						shaderProgram->setUniform4f(location, colorKey);
-					}
+					const DDPIXELFORMAT& pf = surface->m_ddSurfaceDesc2.ddpfPixelFormat;
+					maskTotal = pf.dwRBitMask | pf.dwGBitMask | pf.dwBBitMask | ((i == 1) ? pf.dwRGBAlphaBitMask : 0);
 				}
 
-				// high
+				// packed low
 				{
-					const GLProgram::LocationType location = shaderInfo->getUniformLocation(colorKeyHighNameList[i]);
+					const GLProgram::LocationType location = shaderInfo->getUniformLocation(colorKeyPackedLowNameList[i]);
 					if (location != GLProgram::InvalidLocation)
+						shaderProgram->setUniform1i(location, (GLProgram::Param1i)(dwColorLow & maskTotal));
+				}
+
+				// packed high
+				{
+					const GLProgram::LocationType location = shaderInfo->getUniformLocation(colorKeyPackedHighNameList[i]);
+					if (location != GLProgram::InvalidLocation)
+						shaderProgram->setUniform1i(location, (GLProgram::Param1i)(dwColorHigh & maskTotal));
+				}
+
+				// range and scale
+				{
+					GLProgram::Param4i rangeKey = {};
+					GLProgram::Param4i scaleKey = {};
+					if (surface->isPalettized())
 					{
-						GLProgram::Param4f colorKey;
-						if (surface->isPalettized())
-						{
-							colorKey.v[0] = 0.0f;
-							colorKey.v[1] = 0.0f;
-							colorKey.v[2] = 0.0f;
-							colorKey.v[3] = Int32f(dwColorHigh) / 255.0f;
-						} else surface->unpackColor(dwColorHigh, colorKey.v[0], colorKey.v[1], colorKey.v[2], colorKey.v[3]);
-						shaderProgram->setUniform4f(location, colorKey);
+						rangeKey.v[3] = 0x000000FF;
+						scaleKey.v[3] = 1;
 					}
+					else
+					{
+						const DDPIXELFORMAT& pf = surface->m_ddSurfaceDesc2.ddpfPixelFormat;
+						DWORD masks[4] = {pf.dwRBitMask, pf.dwGBitMask, pf.dwBBitMask, (i == 1) ? pf.dwRGBAlphaBitMask : 0};
+						for (int c = 0; c < 4; c++)
+						{
+							DWORD m = masks[c];
+							if (m == 0) { rangeKey.v[c] = 0; scaleKey.v[c] = 0; continue; }
+							DWORD shift = 0; DWORD mm = m;
+							while ((mm & 1) == 0) { mm >>= 1; shift++; }
+							rangeKey.v[c] = (GLProgram::Param1i)(m >> shift);
+							scaleKey.v[c] = (GLProgram::Param1i)(1 << shift);
+						}
+					}
+
+					const GLProgram::LocationType rangeLocation = shaderInfo->getUniformLocation(colorKeyRangeNameList[i]);
+					if (rangeLocation != GLProgram::InvalidLocation)
+						shaderProgram->setUniform4i(rangeLocation, rangeKey);
+
+					const GLProgram::LocationType scaleLocation = shaderInfo->getUniformLocation(colorKeyScaleNameList[i]);
+					if (scaleLocation != GLProgram::InvalidLocation)
+						shaderProgram->setUniform4i(scaleLocation, scaleKey);
 				}
 			}
 

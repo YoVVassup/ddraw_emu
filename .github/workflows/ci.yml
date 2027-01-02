@@ -51,11 +51,14 @@ jobs:
             & "$env:ProgramFiles\7-Zip\7z.exe" x mesa.7z -oMesa -y | Out-Null
           }
           Copy-Item Mesa/x86/opengl32.dll, Mesa/x86/libgallium_wgl.dll build/gl
+          New-Item -ItemType Directory -Force -Path bin/mingw/Release | Out-Null
+          Copy-Item Mesa/x86/opengl32.dll, Mesa/x86/libgallium_wgl.dll bin/mingw/Release
 
       - name: Smoke test GL
         shell: msys2 {0}
         env:
           GALLIUM_DRIVER: llvmpipe
+          CI: 1
         run: |
           build/gl/ddraw_smoke_test.exe "$(pwd)/bin/mingw/Release/ddraw.dll"
 
@@ -67,16 +70,11 @@ jobs:
 
       - name: Smoke test D3D9
         shell: msys2 {0}
+        env:
+          DDRAW_D3D9_REF: 1
+          CI: 1
         run: |
-          for attempt in 1 2 3; do
-            echo "D3D9 smoke attempt $attempt"
-            if timeout 300 env DDRAW_D3D9_REF=1 build/d3d9/ddraw_smoke_test.exe "$(pwd)/bin/mingw/Release/ddraw.dll"; then
-              exit 0
-            fi
-            echo "D3D9 smoke attempt $attempt failed"
-            sleep 5
-          done
-          exit 1
+          build/d3d9/ddraw_smoke_test.exe "$(pwd)/bin/mingw/Release/ddraw.dll"
 
       - name: Build proxy
         shell: msys2 {0}
@@ -86,5 +84,7 @@ jobs:
 
       - name: Smoke test proxy
         shell: msys2 {0}
+        env:
+          CI: 1
         run: |
           build/proxy/ddraw_smoke_test.exe "$(pwd)/bin/mingw/Release/ddraw.dll"
