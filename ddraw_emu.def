@@ -25,8 +25,15 @@ EXPORTS
         SetAppCompatData @22
 
         DDrawEmuTestSetFailDIBSection @100
-        DDrawEmuTestDetachSurfacePixels @101
+                DDrawEmuTestDetachSurfacePixels @101
         DDrawEmuTestResetD3D9Device @102
         DDrawEmuTestGetD3D9PresentParams @103
         DDrawEmuTestSetFailGetClipList @104
         DDrawEmuTestSetBadClipListCount @105
+DDrawEmuTestGetFramebufferPixel @106
+DDrawEmuTestGetPresentedPixel = DDrawEmuTestGetFramebufferPixel
+DDrawEmuTestGetGLPixel = DDrawEmuTestGetFramebufferPixel
+DDrawEmuTestGetRenderedPixel = DDrawEmuTestGetFramebufferPixel
+DDrawEmuTestGetScreenPixel = DDrawEmuTestGetFramebufferPixel
+DDrawEmuTestGetPrimaryPixel = DDrawEmuTestGetFramebufferPixel
+DDrawEmuTestGetGLFramebufferPixel = DDrawEmuTestGetFramebufferPixel

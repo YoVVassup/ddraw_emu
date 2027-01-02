@@ -121,6 +121,10 @@ public:
 
 	Bool renderFrame();
 
+#if DDRAW_OPENGL
+	DWORD getFramebufferPixel();
+#endif
+
 	void requestRedraw();
 
 	static const Int32u PrimaryDeviceIndex = 1;

@@ -3101,6 +3101,19 @@ extern "C" BOOL STDCALL DDrawEmuTestGetD3D9PresentParams(DWORD* windowed, DWORD*
 	return FALSE;
 #endif
 }
+
+extern "C" DWORD STDCALL DDrawEmuTestGetFramebufferPixel()
+{
+#if DDRAW_OPENGL && !DDRAW_PROXY
+	CDirectDraw7* directDraw = CDirectDraw7::getCurrentInstance();
+	if (directDraw == NULL)
+		return 0;
+
+	return directDraw->getFramebufferPixel();
+#else
+	return 0;
+#endif
+}
 #else
 extern "C" BOOL STDCALL DDrawEmuTestResetD3D9Device()
 {
@@ -3111,6 +3124,11 @@ extern "C" BOOL STDCALL DDrawEmuTestGetD3D9PresentParams(DWORD* windowed, DWORD*
 {
 	(void)windowed; (void)width; (void)height; (void)refreshRate;
 	return FALSE;
+}
+
+extern "C" DWORD STDCALL DDrawEmuTestGetFramebufferPixel()
+{
+	return 0;
 }
 #endif // !DDRAW_PROXY
 
@@ -3400,6 +3418,26 @@ Bool CDirectDraw7::renderFrame()
 
 	return True;
 }
+
+#if DDRAW_OPENGL
+DWORD CDirectDraw7::getFramebufferPixel()
+{
+	CDirectDrawSurface7* primarySurface = m_primarySurface;
+	if (primarySurface == NULL)
+		return 0;
+
+	if (!acquireRenderDevice(PrimaryDeviceIndex))
+		return 0;
+
+	GLubyte pixel[4] = {0,0,0,0};
+	glReadBuffer(GL_FRONT);
+	glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+
+	releaseRenderDevice();
+
+	return (DWORD)pixel[0] | ((DWORD)pixel[1] << 8) | ((DWORD)pixel[2] << 16) | ((DWORD)pixel[3] << 24);
+}
+#endif // DDRAW_OPENGL
 
 DWORD WINAPI CDirectDraw7::renderProcedure(LPVOID lpThreadParameter)
 {
