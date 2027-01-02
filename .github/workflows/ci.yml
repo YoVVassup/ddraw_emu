@@ -75,12 +75,18 @@ jobs:
             echo "D3D9 smoke attempt $attempt"
             DDRAW_D3D9_REF=1 CI=1 build/d3d9/ddraw_smoke_test.exe "$(pwd)/bin/mingw/Release/ddraw.dll" &
             pid=$!
-            (read -t 300 -r _; kill $pid 2>/dev/null) &
-            killer=$!
-            wait $pid
-            status=$?
-            kill $killer 2>/dev/null
-            wait $killer 2>/dev/null
+            deadline=$((SECONDS + 300))
+            while kill -0 $pid 2>/dev/null && [ $SECONDS -lt $deadline ]; do
+                :
+            done
+            if kill -0 $pid 2>/dev/null; then
+                kill $pid 2>/dev/null
+                wait $pid 2>/dev/null
+                status=124
+            else
+                wait $pid
+                status=$?
+            fi
             if [ $status -eq 0 ]; then
               exit 0
             fi
