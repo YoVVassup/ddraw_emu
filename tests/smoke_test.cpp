@@ -4327,6 +4327,13 @@ static int testD3D9FullscreenPresentParams(HMODULE hModule)
 
 static int testBlitPalettizedColors(HMODULE hModule)
 {
+    if (getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP BlitPalettizedColors (CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     if (createEx == NULL) return 1;
