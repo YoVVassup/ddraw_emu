@@ -5343,6 +5343,13 @@ static int smokeExpectClipListChangeAndClear(IDirectDrawClipper* clipper, const 
 
 static int testWindowClipperPrimary(HMODULE hModule)
 {
+    if (getenv("DDRAW_D3D9_REF") != NULL)
+    {
+        fprintf(stderr, "SKIP WindowClipperPrimary (REF/headless)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     if (createEx == NULL) return 1;
