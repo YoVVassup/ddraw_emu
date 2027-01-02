@@ -4500,35 +4500,19 @@ static int testDepthFill(HMODULE hModule)
         HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
         if (FAILED(hResult) || dd7 == NULL) break;
         dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
-        fputs("DepthFill: dd7 ok", stderr); fflush(stderr);
-
         s16 = smokeCreateZBufferSurface(dd7, 8, 8, 16);
         s32 = smokeCreateZBufferSurface(dd7, 8, 8, 32);
-        fprintf(stderr, "DepthFill: s16=%p s32=%p", (void*)s16, (void*)s32); fputc(10, stderr); fflush(stderr);
         if (s16 == NULL || s32 == NULL) break;
 
-        fputs("DepthFill: fill16 start", stderr); fflush(stderr);
-        HRESULT hr16 = depthFill(s16, NULL, 0x1234);
-        fprintf(stderr, "DepthFill: fill16 result=%08X", (unsigned)hr16); fputc(10, stderr); fflush(stderr);
-        if (hr16 != DD_OK) break;
-        fputs("DepthFill: check16 start", stderr); fflush(stderr);
-        if (!allPixelsEqual(s16, 16, 0x1234)) { fputs("DepthFill: check16 fail", stderr); fflush(stderr); break; }
-        fputs("DepthFill: check16 ok", stderr); fflush(stderr);
+        if (depthFill(s16, NULL, 0x1234) != DD_OK) break;
+        if (!allPixelsEqual(s16, 16, 0x1234)) break;
 
-        fputs("DepthFill: fill32 start", stderr); fflush(stderr);
-        HRESULT hr32 = depthFill(s32, NULL, 0xA1B2C3D4);
-        fprintf(stderr, "DepthFill: fill32 result=%08X", (unsigned)hr32); fputc(10, stderr); fflush(stderr);
-        if (hr32 != DD_OK) break;
-        fputs("DepthFill: check32 start", stderr); fflush(stderr);
-        if (!allPixelsEqual(s32, 32, 0xA1B2C3D4)) { fputs("DepthFill: check32 fail", stderr); fflush(stderr); break; }
-        fputs("DepthFill: check32 ok", stderr); fflush(stderr);
+        if (depthFill(s32, NULL, 0xA1B2C3D4) != DD_OK) break;
+        if (!allPixelsEqual(s32, 32, 0xA1B2C3D4)) break;
 
-        if (!smokeFillSurface(s32, 32, 0x55667788)) { fputs("DepthFill: fillsurface fail", stderr); fflush(stderr); break; }
+        if (!smokeFillSurface(s32, 32, 0x55667788)) break;
         RECT r = { 1, 1, 4, 4 };
-        fputs("DepthFill: fillrect start", stderr); fflush(stderr);
-        HRESULT hrRect = depthFill(s32, &r, 0xA1B2C3D4);
-        fprintf(stderr, "DepthFill: fillrect result=%08X", (unsigned)hrRect); fputc(10, stderr); fflush(stderr);
-        if (hrRect != DD_OK) break;
+        if (depthFill(s32, &r, 0xA1B2C3D4) != DD_OK) break;
         {
             DDSURFACEDESC2 locked = {};
             locked.dwSize = sizeof(locked);
@@ -8078,16 +8062,6 @@ static int testPalettizedPrimaryPaletteChange(HMODULE hModule)
         if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
         if (!smokeExpectPixel(dst, 32, 0, 0, 0x0000FF00, "PaletteChange green after")) break;
 
-        if (primary->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) == DD_OK)
-        {
-            DDrawEmuTestGetWindowPixelProc getWindowPixel = (DDrawEmuTestGetWindowPixelProc)GetProcAddress(hModule, "DDrawEmuTestGetWindowPixel");
-            if (getWindowPixel != NULL)
-            {
-                DWORD screenPixel = getWindowPixel(hWnd);
-                fprintf(stderr, "PaletteChange screen pixel=%08X", (unsigned)screenPixel);
-                fputc(10, stderr); fflush(stderr);
-            }
-        }
 
         if (dst->Release() != 0) break;
         dst = NULL;
