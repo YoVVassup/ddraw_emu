@@ -8003,6 +8003,7 @@ static int testPalettizedPrimaryPaletteChange(HMODULE hModule)
 
     IDirectDraw7* dd7 = NULL;
     IDirectDrawSurface7* primary = NULL;
+    IDirectDrawSurface7* src = NULL;
     IDirectDrawSurface7* dst = NULL;
     IDirectDrawPalette* palette = NULL;
     int exitCode = 1;
@@ -8031,22 +8032,29 @@ static int testPalettizedPrimaryPaletteChange(HMODULE hModule)
         if (FAILED(dd7->CreateSurface(&desc, &primary, NULL)) || primary == NULL) break;
         if (FAILED(primary->SetPalette(palette))) break;
 
+        src = smokeCreateSurface(dd7, 8, 8, 8);
+        if (src == NULL) break;
+        if (FAILED(src->SetPalette(palette))) break;
+
         dst = smokeCreateSurface(dd7, 8, 8, 32);
         if (dst == NULL) break;
 
-        if (!smokeFillSurface(primary, 8, 1)) break;
-        if (dst->Blt(NULL, primary, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeFillSurface(src, 8, 1)) break;
+        if (!smokeFillSurface(dst, 32, 0)) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
         if (!smokeExpectPixel(dst, 32, 0, 0, 0x00FF0000, "PaletteChange red before")) break;
 
         PALETTEENTRY changed = {};
         changed.peGreen = 255;
         if (palette->SetEntries(0, 1, 1, &changed) != DD_OK) break;
         if (!smokeFillSurface(dst, 32, 0)) break;
-        if (dst->Blt(NULL, primary, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
         if (!smokeExpectPixel(dst, 32, 0, 0, 0x0000FF00, "PaletteChange green after")) break;
 
         if (dst->Release() != 0) break;
         dst = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
         if (primary->Release() != 0) break;
         primary = NULL;
         if (palette->Release() != 0) break;
@@ -8058,6 +8066,7 @@ static int testPalettizedPrimaryPaletteChange(HMODULE hModule)
     } while (false);
 
     if (dst != NULL) dst->Release();
+    if (src != NULL) src->Release();
     if (primary != NULL) primary->Release();
     if (palette != NULL) palette->Release();
     if (dd7 != NULL) dd7->Release();
