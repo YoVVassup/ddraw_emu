@@ -1444,7 +1444,7 @@ void CDirectDraw7::markSurfacesUsingPalette(CDirectDrawPalette* palette)
 {
 #if DDRAW_PROXY
 	(void)palette;
-#else
+#elif DDRAW_DIRECT3D
 	if (palette == NULL || m_destroying)
 		return;
 
@@ -1457,7 +1457,10 @@ void CDirectDraw7::markSurfacesUsingPalette(CDirectDrawPalette* palette)
 		surface = surface->m_listEntry.next;
 	}
 	UnlockMutex(&m_surfaceList.csLockGuard);
-#endif // DDRAW_PROXY
+#else
+	// GL surfaces store palette indices, so no refresh is needed.
+	(void)palette;
+#endif
 }
 
 Bool CDirectDraw7::initializeWindow()

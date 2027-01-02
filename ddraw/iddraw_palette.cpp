@@ -317,10 +317,9 @@ HRESULT STDCALL CDirectDrawPalette::SetEntries(DWORD dwFlags, DWORD dwStartingEn
 #endif // DDRAW_OPENGL
 			m_directDraw->releaseRenderDevice();
 
-#if DDRAW_DIRECT3D
 			// D3D9 stores expanded pixels, so surfaces using this palette must be refreshed.
+			// GL stores indices and only needs the palette texture update above.
 			m_directDraw->markSurfacesUsingPalette(this);
-#endif // DDRAW_DIRECT3D
 
 			if (m_primaryAttachmentCount > 0)
 				m_directDraw->renderFrame();
