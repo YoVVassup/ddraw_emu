@@ -5700,6 +5700,13 @@ static int runWindowCoverHelper(int argc, char** argv)
 
 static int testWindowClipperOccluded(HMODULE hModule)
 {
+    if (getenv("DDRAW_D3D9_REF") != NULL || getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP WindowClipperOccluded (REF/headless/CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     if (createEx == NULL) return 1;
