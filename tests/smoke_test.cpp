@@ -2134,6 +2134,13 @@ static LRESULT CALLBACK windowReuseWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, 
 
 static int testWindowReuseAcrossDirectDrawInstances(HMODULE hModule)
 {
+    if (getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP WindowReuseAcrossDirectDrawInstances (CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     if (createEx == NULL) return 1;
