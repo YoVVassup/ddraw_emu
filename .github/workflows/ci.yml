@@ -28,6 +28,7 @@ jobs:
       - name: Build GL
         shell: msys2 {0}
         run: |
+          export PATH=/mingw32/bin:$PATH
           cmake -S . -B build/gl -G Ninja -DCMAKE_BUILD_TYPE=Release
           ninja -C build/gl
 
@@ -65,6 +66,7 @@ jobs:
       - name: Build D3D9
         shell: msys2 {0}
         run: |
+          export PATH=/mingw32/bin:$PATH
           cmake -S . -B build/d3d9 -G Ninja -DCMAKE_BUILD_TYPE=Release -DDDRAW_DIRECT3D=ON
           ninja -C build/d3d9
 
@@ -97,6 +99,7 @@ jobs:
       - name: Build proxy
         shell: msys2 {0}
         run: |
+          export PATH=/mingw32/bin:$PATH
           cmake -S . -B build/proxy -G Ninja -DCMAKE_BUILD_TYPE=Release -DDRAW_PROXY=ON
           ninja -C build/proxy
 
