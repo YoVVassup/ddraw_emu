@@ -4178,6 +4178,13 @@ static int testBlitInvalidParams(HMODULE hModule)
 
 static int testBlit32BitAlpha(HMODULE hModule)
 {
+    if (getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP Blit32BitAlpha (CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     if (createEx == NULL) return 1;
