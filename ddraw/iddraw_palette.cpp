@@ -149,15 +149,25 @@ HRESULT CDirectDrawPalette::initializeInternal(LPDIRECTDRAW lpDD, DWORD dwFlags,
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); DDrawGLCheckError();
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE); DDrawGLCheckError();
 
-		GLvoid* textureData;
+		GLvoid* textureData = NULL;
+		unsigned char* rgbData = NULL;
 		if ((m_dwCaps & DDPCAPS_INITIALIZE) == DDPCAPS_INITIALIZE)
 		{
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 1); DDrawGLCheckError();
 
-			textureData = reinterpret_cast<GLvoid*>(m_lpEntries);
-		} else textureData = NULL;
+			rgbData = new unsigned char[dwEntryCount * 3];
+			for (Int32u i = 0; i < dwEntryCount; i++)
+			{
+				rgbData[i * 3 + 0] = m_lpEntries[i].peRed;
+				rgbData[i * 3 + 1] = m_lpEntries[i].peGreen;
+				rgbData[i * 3 + 2] = m_lpEntries[i].peBlue;
+			}
+			textureData = rgbData;
+		}
 
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, dwEntryCount, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, textureData); DDrawGLCheckError();
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, dwEntryCount, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, textureData); DDrawGLCheckError();
+
+		delete[] rgbData;
 
 		glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
 
@@ -311,7 +321,15 @@ HRESULT STDCALL CDirectDrawPalette::SetEntries(DWORD dwFlags, DWORD dwStartingEn
 			glBindTexture(GL_TEXTURE_2D, m_glTextureId); DDrawGLCheckError();
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 1); DDrawGLCheckError();
 
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, dwEntryCount, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, m_lpEntries); DDrawGLCheckError();
+			unsigned char* rgbData = new unsigned char[dwEntryCount * 3];
+			for (Int32u i = 0; i < dwEntryCount; i++)
+			{
+				rgbData[i * 3 + 0] = m_lpEntries[i].peRed;
+				rgbData[i * 3 + 1] = m_lpEntries[i].peGreen;
+				rgbData[i * 3 + 2] = m_lpEntries[i].peBlue;
+			}
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, dwEntryCount, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, rgbData); DDrawGLCheckError();
+			delete[] rgbData;
 
 			glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
 #endif // DDRAW_OPENGL
