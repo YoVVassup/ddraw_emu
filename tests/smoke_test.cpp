@@ -4500,15 +4500,21 @@ static int testDepthFill(HMODULE hModule)
         if (FAILED(hResult) || dd7 == NULL) break;
         dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
 
+        fputs("DepthFill: creating surfaces", stderr); fflush(stderr);
         s16 = smokeCreateZBufferSurface(dd7, 8, 8, 16);
         s32 = smokeCreateZBufferSurface(dd7, 8, 8, 32);
-        if (s16 == NULL || s32 == NULL) break;
+        if (s16 == NULL || s32 == NULL) { fputs("DepthFill: surface null", stderr); fflush(stderr); break; }
+        fputs("DepthFill: surfaces ok", stderr); fflush(stderr);
 
-        if (depthFill(s16, NULL, 0x1234) != DD_OK) break;
-        if (!allPixelsEqual(s16, 16, 0x1234)) break;
+        fputs("DepthFill: fill16", stderr); fflush(stderr);
+        if (depthFill(s16, NULL, 0x1234) != DD_OK) { fputs("DepthFill: fill16 fail", stderr); fflush(stderr); break; }
+        if (!allPixelsEqual(s16, 16, 0x1234)) { fputs("DepthFill: pixels16 mismatch", stderr); fflush(stderr); break; }
+        fputs("DepthFill: fill16 ok", stderr); fflush(stderr);
 
-        if (depthFill(s32, NULL, 0xA1B2C3D4) != DD_OK) break;
-        if (!allPixelsEqual(s32, 32, 0xA1B2C3D4)) break;
+        fputs("DepthFill: fill32", stderr); fflush(stderr);
+        if (depthFill(s32, NULL, 0xA1B2C3D4) != DD_OK) { fputs("DepthFill: fill32 fail", stderr); fflush(stderr); break; }
+        if (!allPixelsEqual(s32, 32, 0xA1B2C3D4)) { fputs("DepthFill: pixels32 mismatch", stderr); fflush(stderr); break; }
+        fputs("DepthFill: fill32 ok", stderr); fflush(stderr);
 
         if (!smokeFillSurface(s32, 32, 0x55667788)) break;
         RECT r = { 1, 1, 4, 4 };
