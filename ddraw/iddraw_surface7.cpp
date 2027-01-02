@@ -4190,6 +4190,24 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 			t2 = 1.0f;
 		}
 
+		// Mirror flags from DDBLTFX (DDBLT_DDFX).
+		if ((lpDDBltFx != NULL) && (lpDDBltFx->dwSize >= sizeof(DDBLTFX)) &&
+		    ((dwFlags & DDBLT_DDFX) == DDBLT_DDFX))
+		{
+			if ((lpDDBltFx->dwDDFX & DDBLTFX_MIRRORLEFTRIGHT) != 0)
+			{
+				const Int32f tmp = s1;
+				s1 = s2;
+				s2 = tmp;
+			}
+			if ((lpDDBltFx->dwDDFX & DDBLTFX_MIRRORUPDOWN) != 0)
+			{
+				const Int32f tmp = t1;
+				t1 = t2;
+				t2 = tmp;
+			}
+		}
+
 #if 0
 	if (sourceSurface == this)
 	{
