@@ -7983,6 +7983,89 @@ static int testProxyBltBatch(HMODULE hModule)
 }
 #endif
 
+static int testPalettizedPrimaryPaletteChange(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokePaletteChangeWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* primary = NULL;
+    IDirectDrawSurface7* dst = NULL;
+    IDirectDrawPalette* palette = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        PALETTEENTRY entries[256];
+        memset(entries, 0, sizeof(entries));
+        entries[1].peRed = 255;
+        if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT | DDPCAPS_INITIALIZE | DDPCAPS_ALLOW256,
+            entries, &palette, NULL)) || palette == NULL) break;
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = 8;
+        desc.dwHeight = 8;
+        desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+        if (FAILED(dd7->CreateSurface(&desc, &primary, NULL)) || primary == NULL) break;
+        if (FAILED(primary->SetPalette(palette))) break;
+
+        dst = smokeCreateSurface(dd7, 8, 8, 32);
+        if (dst == NULL) break;
+
+        if (!smokeFillSurface(primary, 8, 1)) break;
+        if (dst->Blt(NULL, primary, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x00FF0000, "PaletteChange red before")) break;
+
+        PALETTEENTRY changed = {};
+        changed.peGreen = 255;
+        if (palette->SetEntries(0, 1, 1, &changed) != DD_OK) break;
+        if (!smokeFillSurface(dst, 32, 0)) break;
+        if (dst->Blt(NULL, primary, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(dst, 32, 0, 0, 0x0000FF00, "PaletteChange green after")) break;
+
+        if (dst->Release() != 0) break;
+        dst = NULL;
+        if (primary->Release() != 0) break;
+        primary = NULL;
+        if (palette->Release() != 0) break;
+        palette = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (dst != NULL) dst->Release();
+    if (primary != NULL) primary->Release();
+    if (palette != NULL) palette->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
 int main(int argc, char** argv)
 {
     if ((argc >= 2) && (strcmp(argv[1], "--window-cover-helper") == 0))
@@ -8086,6 +8169,8 @@ int main(int argc, char** argv)
     if (testBlitInvalidParams(hModule) != 0) { fprintf(stderr, "FAIL BlitInvalidParams\n"); return 1; }
     fprintf(stderr, "BlitPalettizedColors\n"); fflush(stderr);
     if (testBlitPalettizedColors(hModule) != 0) { fprintf(stderr, "FAIL BlitPalettizedColors\n"); return 1; }
+    fprintf(stderr, "PalettizedPrimaryPaletteChange\n"); fflush(stderr);
+    if (testPalettizedPrimaryPaletteChange(hModule) != 0) { fprintf(stderr, "FAIL PalettizedPrimaryPaletteChange\n"); return 1; }
     fprintf(stderr, "BlitDifferentPalettes\n"); fflush(stderr);
     if (testBlitDifferentPalettes(hModule) != 0) { fprintf(stderr, "FAIL BlitDifferentPalettes\n"); return 1; }
     fprintf(stderr, "Blit32BitAlpha\n"); fflush(stderr);

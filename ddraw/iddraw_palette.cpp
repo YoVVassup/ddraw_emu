@@ -313,7 +313,8 @@ HRESULT STDCALL CDirectDrawPalette::SetEntries(DWORD dwFlags, DWORD dwStartingEn
 			glBindTexture(GL_TEXTURE_2D, m_glTextureId); DDrawGLCheckError();
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 1); DDrawGLCheckError();
 
-			glTexSubImage2D(GL_TEXTURE_2D, 0, dwStartingEntry, 0, dwCount, 0, GL_RGBA, GL_UNSIGNED_BYTE, lpEntries); DDrawGLCheckError();
+			GLenum internalFormat = ((m_dwCaps & DDPCAPS_ALPHA) == DDPCAPS_ALPHA) ? GL_RGBA8 : GL_RGB8;
+			glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, dwEntryCount, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, m_lpEntries); DDrawGLCheckError();
 
 			glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
 #endif // DDRAW_OPENGL
