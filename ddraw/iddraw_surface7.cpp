@@ -941,40 +941,39 @@ HRESULT STDCALL CDirectDrawSurface7::BltFast(DWORD dwX, DWORD dwY, LPDIRECTDRAWS
 	if (lpDDSrcSurface != NULL)
 	{
 		DWORD dwBltFlags = 0;
-			if ((dwFlags & DDBLTFAST_SRCCOLORKEY) == DDBLTFAST_SRCCOLORKEY)
-				dwBltFlags |= DDBLT_KEYSRC;
+		if ((dwFlags & DDBLTFAST_SRCCOLORKEY) == DDBLTFAST_SRCCOLORKEY)
+			dwBltFlags |= DDBLT_KEYSRC;
 
-			if ((dwFlags & DDBLTFAST_DESTCOLORKEY) == DDBLTFAST_DESTCOLORKEY)
-				dwBltFlags |= DDBLT_KEYDEST;
+		if ((dwFlags & DDBLTFAST_DESTCOLORKEY) == DDBLTFAST_DESTCOLORKEY)
+			dwBltFlags |= DDBLT_KEYDEST;
 
-			if ((dwBltFlags & (DDBLT_KEYSRC | DDBLT_KEYDEST)) == 0)
-				dwBltFlags |= DDBLTFAST_NOCOLORKEY;
+		if ((dwBltFlags & (DDBLT_KEYSRC | DDBLT_KEYDEST)) == 0)
+			dwBltFlags |= DDBLTFAST_NOCOLORKEY;
 
-			if ((dwFlags & DDBLTFAST_WAIT) == DDBLTFAST_WAIT)
-				dwBltFlags |= DDBLT_WAIT;
-			else if ((dwFlags & DDBLTFAST_DONOTWAIT) == DDBLTFAST_DONOTWAIT)
-				dwBltFlags |= DDBLT_DONOTWAIT;
+		if ((dwFlags & DDBLTFAST_WAIT) == DDBLTFAST_WAIT)
+			dwBltFlags |= DDBLT_WAIT;
+		else if ((dwFlags & DDBLTFAST_DONOTWAIT) == DDBLTFAST_DONOTWAIT)
+			dwBltFlags |= DDBLT_DONOTWAIT;
 
-			DWORD dwWidth, dwHeight;
-			if (lpSrcRect == NULL)
-			{
-				CDirectDrawSurface7* sourceSurface = interfaceCast(lpDDSrcSurface);
-				dwWidth = sourceSurface->getWidth();
-				dwHeight = sourceSurface->getHeight();
-			}
-			else
-			{
-				dwWidth = GetRectWidth(lpSrcRect);
-				dwHeight = GetRectHeight(lpSrcRect);
-			}
+		DWORD dwWidth, dwHeight;
+		if (lpSrcRect == NULL)
+		{
+			CDirectDrawSurface7* sourceSurface = interfaceCast(lpDDSrcSurface);
+			dwWidth = sourceSurface->getWidth();
+			dwHeight = sourceSurface->getHeight();
+		}
+		else
+		{
+			dwWidth = GetRectWidth(lpSrcRect);
+			dwHeight = GetRectHeight(lpSrcRect);
+		}
 
-			RECT rDestRect = {dwX, dwY, dwX + dwWidth, dwY + dwHeight};
+		RECT rDestRect = {dwX, dwY, dwX + dwWidth, dwY + dwHeight};
 
-			hResult = Blt(&rDestRect, lpDDSrcSurface, lpSrcRect, dwBltFlags, NULL);
+		hResult = Blt(&rDestRect, lpDDSrcSurface, lpSrcRect, dwBltFlags, NULL);
 
 		if (hResult == DD_OK)
 			renderFrameIfPrimary();
-		
 	} else hResult = DDERR_INVALIDPARAMS;
 
 #endif // DDRAW_PROXY
@@ -1096,6 +1095,7 @@ HRESULT STDCALL CDirectDrawSurface7::Flip(LPDIRECTDRAWSURFACE7 lpDDSurfaceTarget
 
 #else
 
+	// Flip swaps buffers only; no pixels are copied, so no clipper applies.
 	acquireAccess();
 	
 	if (hasCaps(DDSCAPS_FLIP))

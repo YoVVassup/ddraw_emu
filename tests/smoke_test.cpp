@@ -4963,6 +4963,108 @@ static int testWindowClipperPrimary(HMODULE hModule)
     return exitCode;
 }
 
+static int testFlipClipper(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeFlipClipperWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* primary = NULL;
+    IDirectDrawSurface7* backbuffer = NULL;
+    IDirectDrawSurface7* src = NULL;
+    IDirectDrawClipper* clipper = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        DDSURFACEDESC2 desc = {};
+        desc.dwSize = sizeof(desc);
+        desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_BACKBUFFERCOUNT;
+        desc.dwWidth = 16;
+        desc.dwHeight = 16;
+        desc.dwBackBufferCount = 1;
+        desc.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX;
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB;
+        desc.ddpfPixelFormat.dwRGBBitCount = 32;
+        desc.ddpfPixelFormat.dwRBitMask = 0x00FF0000;
+        desc.ddpfPixelFormat.dwGBitMask = 0x0000FF00;
+        desc.ddpfPixelFormat.dwBBitMask = 0x000000FF;
+        if (FAILED(dd7->CreateSurface(&desc, &primary, NULL)) || primary == NULL) break;
+
+        DDSCAPS2 backCaps = {};
+        backCaps.dwCaps = DDSCAPS_BACKBUFFER;
+        if (FAILED(primary->GetAttachedSurface(&backCaps, &backbuffer)) || backbuffer == NULL) break;
+
+        src = smokeCreateSurface(dd7, 16, 16, 32);
+        if (src == NULL) break;
+        if (FAILED(dd7->CreateClipper(0, &clipper, NULL)) || clipper == NULL) break;
+
+        struct { RGNDATAHEADER h; RECT r[1]; } data;
+        memset(&data, 0, sizeof(data));
+        data.h.dwSize = sizeof(RGNDATAHEADER);
+        data.h.iType = RDH_RECTANGLES;
+        data.h.nCount = 1;
+        data.h.nRgnSize = sizeof(RECT);
+        data.h.rcBound.left = 2; data.h.rcBound.top = 2;
+        data.h.rcBound.right = 6; data.h.rcBound.bottom = 6;
+        data.r[0].left = 2; data.r[0].top = 2; data.r[0].right = 6; data.r[0].bottom = 6;
+        if (clipper->SetClipList(reinterpret_cast<LPRGNDATA>(&data), 0) != DD_OK) break;
+        if (backbuffer->SetClipper(clipper) != DD_OK) break;
+
+        if (!smokeFillSurface(src, 32, 0x00112233)) break;
+        if (!smokeFillSurface(backbuffer, 32, 0x00445566)) break;
+        if (backbuffer->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(backbuffer, 32, 2, 2, 0x00112233, "FlipClipper blit inside")) break;
+        if (!smokeExpectPixel(backbuffer, 32, 0, 0, 0x00445566, "FlipClipper blit outside")) break;
+
+        if (smokeColorFill(backbuffer, NULL, 0x00AABBCC) != DD_OK) break;
+        if (primary->Flip(NULL, DDFLIP_WAIT) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 3, 3, 0x00AABBCC, "FlipClipper flipped inside")) break;
+        if (!smokeExpectPixel(primary, 32, 0, 0, 0x00445566, "FlipClipper flipped outside")) break;
+
+        if (backbuffer->SetClipper(NULL) != DD_OK) break;
+        if (clipper->Release() != 0) break;
+        clipper = NULL;
+        backbuffer->Release();
+        backbuffer = NULL;
+        if (primary->Release() != 0) break;
+        primary = NULL;
+        if (src->Release() != 0) break;
+        src = NULL;
+        if (dd7->Release() != 0) break;
+        dd7 = NULL;
+
+        exitCode = 0;
+    } while (false);
+
+    if (clipper != NULL) clipper->Release();
+    if (backbuffer != NULL) backbuffer->Release();
+    if (primary != NULL) primary->Release();
+    if (src != NULL) src->Release();
+    if (dd7 != NULL) dd7->Release();
+    DestroyWindow(hWnd);
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
 static int testEmptyClipper(HMODULE hModule)
 {
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
@@ -5814,6 +5916,8 @@ int main(int argc, char** argv)
     if (testEmptyClipper(hModule) != 0) { fprintf(stderr, "FAIL EmptyClipper\n"); return 1; }
     fprintf(stderr, "ClipperFuzz\n"); fflush(stderr);
     if (testClipperFuzz(hModule) != 0) { fprintf(stderr, "FAIL ClipperFuzz\n"); return 1; }
+    fprintf(stderr, "FlipClipper\n"); fflush(stderr);
+    if (testFlipClipper(hModule) != 0) { fprintf(stderr, "FAIL FlipClipper\n"); return 1; }
     fprintf(stderr, "ClipListFallback\n"); fflush(stderr);
     if (testClipListFallback(hModule) != 0) { fprintf(stderr, "FAIL ClipListFallback\n"); return 1; }
     fprintf(stderr, "DIBSectionFailure\n"); fflush(stderr);
