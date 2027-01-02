@@ -121,6 +121,8 @@ public:
 
 	Bool renderFrame();
 
+	void requestRedraw();
+
 #endif // DDRAW_PROXY
 
 	HRESULT initializeInternal(GUID FAR *lpGUID);

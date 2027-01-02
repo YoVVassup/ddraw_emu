@@ -323,6 +323,8 @@ HRESULT STDCALL CDirectDrawPalette::SetEntries(DWORD dwFlags, DWORD dwStartingEn
 
 			// Defer presentation: the next Flip, Blt, or renderFrame call will
 			// show the updated palette, so animation loops do not present per entry.
+			if (m_primaryAttachmentCount > 0)
+				m_directDraw->requestRedraw();
 
 			hResult = DD_OK;
 		}

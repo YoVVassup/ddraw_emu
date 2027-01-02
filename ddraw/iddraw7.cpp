@@ -1463,6 +1463,11 @@ void CDirectDraw7::markSurfacesUsingPalette(CDirectDrawPalette* palette)
 #endif
 }
 
+void CDirectDraw7::requestRedraw()
+{
+	m_window.bForceRedraw = TRUE;
+}
+
 Bool CDirectDraw7::initializeWindow()
 {
 	if (m_window.bInitialized == TRUE)
