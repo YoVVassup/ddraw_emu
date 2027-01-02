@@ -151,10 +151,13 @@ public:
 	Bool validateFramebuffer();
 	Bool validateSystemMemory(); // used to update Bitmap, in Lock and GetDC calls
 	Bool validateVideoMemory();
+	void setGLRowLength(Bool padded); // set GL (un)pack row length to padded pitch (true) or 0 (false)
+	HRESULT fillDepthMemory(LPRECT lpDestRect, DWORD dwDepth);
 
 	void renderFrameIfPrimary();
 
 	HRESULT renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFACE7 lpDDSrcSurface, LPRECT lpSrcRect, DWORD dwFlags, LPDDBLTFX lpDDBltFx);
+
 	HRESULT renderToFramebuffer(Int32u framebufferId);
 
 #if DDRAW_DIRECT3D && !DDRAW_OPENGL
@@ -223,10 +226,6 @@ private:
 		GLuint glFramebufferId;
 		GLuint glRenderbufferId;
 
-	#if DDRAW_GL_USE_PIXEL_BUFFER
-		GLuint glPixelbufferId;
-	#endif // DDRAW_GL_USE_PIXEL_BUFFER
-
 	#elif DDRAW_DIRECT3D
 		IDirect3DTexture9* lpTexture;
 		IDirect3DTexture9* lpUploadTexture;
@@ -260,12 +259,6 @@ private:
 		LPVOID lpSurface;
 		DWORD dwSize;
 		DWORD dwFlags;
-
-		#if DDRAW_OPENGL && DDRAW_GL_USE_PIXEL_BUFFER
-			GLenum glPboTarget;
-			GLenum glPboUsage;
-			GLenum glPboAccess;
-		#endif // DDRAW_OPENGL
 	} m_lockInfo;
 
 	struct PrivateData

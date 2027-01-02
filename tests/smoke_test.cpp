@@ -4251,6 +4251,288 @@ static int testBlit32BitAlpha(HMODULE hModule)
     return exitCode;
 }
 
+static IDirectDrawSurface7* smokeCreateZBufferSurface(IDirectDraw7* dd7, DWORD width, DWORD height, DWORD bpp)
+{
+    DDSURFACEDESC2 desc = {};
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    desc.dwWidth = width;
+    desc.dwHeight = height;
+    desc.ddsCaps.dwCaps = DDSCAPS_ZBUFFER;
+    desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+    desc.ddpfPixelFormat.dwFlags = DDPF_ZBUFFER;
+    desc.ddpfPixelFormat.dwRGBBitCount = bpp;
+    desc.ddpfPixelFormat.dwZBufferBitDepth = bpp;
+    IDirectDrawSurface7* surface = NULL;
+    if (FAILED(dd7->CreateSurface(&desc, &surface, NULL))) return NULL;
+    return surface;
+}
+
+static int testSubRectBlit(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeSubRectBlitWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surface = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        surface = smokeCreateSurface(dd7, 8, 8, 32);
+        if (surface == NULL) break;
+
+        if (!smokeFillSurface(surface, 32, 0x00000000)) break;
+
+        // Lock a sub-rectangle and fill it with a marker.
+        RECT subRect = { 2, 2, 6, 6 };
+        DDSURFACEDESC2 locked = {};
+        locked.dwSize = sizeof(locked);
+        if (surface->Lock(&subRect, &locked, DDLOCK_WAIT, NULL) != DD_OK) break;
+        for (DWORD y = 0; y < 4; y++)
+            for (DWORD x = 0; x < 4; x++)
+                smokeWritePixelAt(reinterpret_cast<BYTE*>(locked.lpSurface), locked.lPitch, x, y, 32, 0x00ABCDEF);
+        if (surface->Unlock(NULL) != DD_OK) break;
+
+        // Verify the sub-rect pixels and untouched background.
+        {
+            DDSURFACEDESC2 l2 = {};
+            l2.dwSize = sizeof(l2);
+            if (surface->Lock(NULL, &l2, DDLOCK_WAIT, NULL) != DD_OK) break;
+            if (smokeReadPixelAt(reinterpret_cast<const BYTE*>(l2.lpSurface), l2.lPitch, 2, 2, 32) != 0x00ABCDEF) { surface->Unlock(NULL); break; }
+            if (smokeReadPixelAt(reinterpret_cast<const BYTE*>(l2.lpSurface), l2.lPitch, 5, 5, 32) != 0x00ABCDEF) { surface->Unlock(NULL); break; }
+            if (smokeReadPixelAt(reinterpret_cast<const BYTE*>(l2.lpSurface), l2.lPitch, 0, 0, 32) != 0x00000000) { surface->Unlock(NULL); break; }
+            surface->Unlock(NULL);
+        }
+
+        // Blit the sub-rect to a non-overlapping destination.
+        RECT srcRect = { 2, 2, 6, 6 };
+        RECT dstRect = { 4, 4, 8, 8 };
+        if (surface->Blt(&dstRect, surface, &srcRect, DDBLT_WAIT, NULL) != DD_OK) break;
+
+        {
+            DDSURFACEDESC2 l3 = {};
+            l3.dwSize = sizeof(l3);
+            if (surface->Lock(NULL, &l3, DDLOCK_WAIT, NULL) != DD_OK) break;
+            if (smokeReadPixelAt(reinterpret_cast<const BYTE*>(l3.lpSurface), l3.lPitch, 4, 4, 32) != 0x00ABCDEF) { surface->Unlock(NULL); break; }
+            if (smokeReadPixelAt(reinterpret_cast<const BYTE*>(l3.lpSurface), l3.lPitch, 7, 7, 32) != 0x00ABCDEF) { surface->Unlock(NULL); break; }
+            surface->Unlock(NULL);
+        }
+
+        exitCode = 0;
+    } while (0);
+
+    if (surface != NULL) surface->Release();
+    if (dd7 != NULL) dd7->Release();
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testGetDC(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeGetDCWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surface = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        surface = smokeCreateSurface(dd7, 8, 8, 32);
+        if (surface == NULL) break;
+
+        HDC hDC = NULL;
+        if (surface->GetDC(&hDC) != DD_OK || hDC == NULL) break;
+        SetPixel(hDC, 2, 2, RGB(255, 0, 0));
+        if (surface->ReleaseDC(hDC) != DD_OK) break;
+
+        DDSURFACEDESC2 locked = {};
+        locked.dwSize = sizeof(locked);
+        if (surface->Lock(NULL, &locked, DDLOCK_WAIT, NULL) != DD_OK) break;
+        DWORD pixel = smokeReadPixelAt(reinterpret_cast<const BYTE*>(locked.lpSurface), locked.lPitch, 2, 2, 32);
+        surface->Unlock(NULL);
+        if (pixel == 0) break;
+
+        exitCode = 0;
+    } while (0);
+
+    if (surface != NULL) surface->Release();
+    if (dd7 != NULL) dd7->Release();
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testSurfacePadding(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeSurfacePaddingWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* surface = NULL;
+    int exitCode = 1;
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        surface = smokeCreateSurface(dd7, 4, 4, 32);
+        if (surface == NULL) break;
+
+        DDSURFACEDESC2 locked = {};
+        locked.dwSize = sizeof(locked);
+        if (surface->Lock(NULL, &locked, DDLOCK_WAIT, NULL) != DD_OK) break;
+
+        // Write a marker just past the logical buffer; padding must absorb it.
+        BYTE* p = reinterpret_cast<BYTE*>(locked.lpSurface) + (locked.dwHeight * locked.lPitch);
+        const DWORD marker = 0xDEADBEEF;
+        *reinterpret_cast<DWORD*>(p) = marker;
+        if (*reinterpret_cast<DWORD*>(p) != marker) { surface->Unlock(NULL); break; }
+
+        surface->Unlock(NULL);
+        exitCode = 0;
+    } while (0);
+
+    if (surface != NULL) surface->Release();
+    if (dd7 != NULL) dd7->Release();
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
+static int testDepthFill(HMODULE hModule)
+{
+    DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
+        GetProcAddress(hModule, "DirectDrawCreateEx"));
+    if (createEx == NULL) return 1;
+
+    const char* const windowClassName = "DxEmuSmokeDepthFillWindow";
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+    WNDCLASSA windowClass = {};
+    windowClass.lpfnWndProc = DefWindowProcA;
+    windowClass.hInstance = hInstance;
+    windowClass.lpszClassName = windowClassName;
+    if (RegisterClassA(&windowClass) == 0) return 1;
+
+    HWND hWnd = CreateWindowExA(0, windowClassName, "test", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 64, 64, NULL, NULL, hInstance, NULL);
+    if (hWnd == NULL) { UnregisterClassA(windowClassName, hInstance); return 1; }
+
+    IDirectDraw7* dd7 = NULL;
+    IDirectDrawSurface7* s16 = NULL;
+    IDirectDrawSurface7* s32 = NULL;
+    int exitCode = 1;
+
+    auto depthFill = [](IDirectDrawSurface7* surface, RECT* rect, DWORD depth) -> HRESULT
+    {
+        DDBLTFX fx = {};
+        fx.dwSize = sizeof(fx);
+        fx.dwFillDepth = depth;
+        return surface->Blt(rect, NULL, NULL, DDBLT_DEPTHFILL | DDBLT_WAIT, &fx);
+    };
+
+    auto allPixelsEqual = [](IDirectDrawSurface7* surface, DWORD bpp, DWORD value) -> int
+    {
+        DDSURFACEDESC2 locked = {};
+        locked.dwSize = sizeof(locked);
+        if (surface->Lock(NULL, &locked, DDLOCK_WAIT, NULL) != DD_OK) return 0;
+        for (DWORD y = 0; y < locked.dwHeight; y++)
+            for (DWORD x = 0; x < locked.dwWidth; x++)
+                if (smokeReadPixelAt(reinterpret_cast<const BYTE*>(locked.lpSurface), locked.lPitch, x, y, bpp) != value)
+                {
+                    surface->Unlock(NULL);
+                    return 0;
+                }
+        return surface->Unlock(NULL) == DD_OK;
+    };
+
+    do
+    {
+        HRESULT hResult = createEx(NULL, reinterpret_cast<LPVOID*>(&dd7), IID_IDirectDraw7, NULL);
+        if (FAILED(hResult) || dd7 == NULL) break;
+        dd7->SetCooperativeLevel(hWnd, DDSCL_NORMAL);
+
+        s16 = smokeCreateZBufferSurface(dd7, 8, 8, 16);
+        s32 = smokeCreateZBufferSurface(dd7, 8, 8, 32);
+        if (s16 == NULL || s32 == NULL) break;
+
+        if (depthFill(s16, NULL, 0x1234) != DD_OK) break;
+        if (!allPixelsEqual(s16, 16, 0x1234)) break;
+
+        if (depthFill(s32, NULL, 0xA1B2C3D4) != DD_OK) break;
+        if (!allPixelsEqual(s32, 32, 0xA1B2C3D4)) break;
+
+        if (!smokeFillSurface(s32, 32, 0x55667788)) break;
+        RECT r = { 1, 1, 4, 4 };
+        if (depthFill(s32, &r, 0xA1B2C3D4) != DD_OK) break;
+        {
+            DDSURFACEDESC2 locked = {};
+            locked.dwSize = sizeof(locked);
+            if (s32->Lock(NULL, &locked, DDLOCK_WAIT, NULL) != DD_OK) break;
+            if (smokeReadPixelAt(reinterpret_cast<const BYTE*>(locked.lpSurface), locked.lPitch, 1, 1, 32) != 0xA1B2C3D4) { s32->Unlock(NULL); break; }
+            if (smokeReadPixelAt(reinterpret_cast<const BYTE*>(locked.lpSurface), locked.lPitch, 3, 3, 32) != 0xA1B2C3D4) { s32->Unlock(NULL); break; }
+            if (smokeReadPixelAt(reinterpret_cast<const BYTE*>(locked.lpSurface), locked.lPitch, 0, 0, 32) != 0x55667788) { s32->Unlock(NULL); break; }
+            s32->Unlock(NULL);
+        }
+
+        exitCode = 0;
+    } while (0);
+
+    if (s32 != NULL) s32->Release();
+    if (s16 != NULL) s16->Release();
+    if (dd7 != NULL) dd7->Release();
+    UnregisterClassA(windowClassName, hInstance);
+    return exitCode;
+}
+
 static int testBlitColorFill(HMODULE hModule)
 {
     if (getenv("CI") != NULL)
@@ -7810,6 +8092,12 @@ int main(int argc, char** argv)
     if (testBlit32BitAlpha(hModule) != 0) { fprintf(stderr, "FAIL Blit32BitAlpha\n"); return 1; }
     fprintf(stderr, "BlitColorFill\n"); fflush(stderr);
     if (testBlitColorFill(hModule) != 0) { fprintf(stderr, "FAIL BlitColorFill\n"); return 1; }
+    fprintf(stderr, "DepthFill\n"); fflush(stderr);
+    if (testDepthFill(hModule) != 0) { fprintf(stderr, "FAIL DepthFill\n"); return 1; }
+    fprintf(stderr, "SurfacePadding\n"); fflush(stderr);
+    if (testSurfacePadding(hModule) != 0) { fprintf(stderr, "FAIL SurfacePadding\n"); return 1; }
+    fprintf(stderr, "GetDC\n"); fflush(stderr);
+    if (testGetDC(hModule) != 0) { fprintf(stderr, "FAIL GetDC\n"); return 1; }
 #ifdef DDRAW_SMOKE_TEST_D3D9
     fprintf(stderr, "D3D9DeviceReset\n"); fflush(stderr);
     if (testD3D9DeviceReset(hModule) != 0) { fprintf(stderr, "FAIL D3D9DeviceReset\n"); return 1; }

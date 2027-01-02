@@ -14,6 +14,15 @@ option(DDRAW_DIRECT3D "Build the Direct3D 9 backend instead of OpenGL" OFF)
 # Proxy mode wraps the system ddraw.dll instead of emulating it.
 option(DDRAW_PROXY "Build the DirectDraw proxy wrapper" OFF)
 
+# Sanitizer build (AddressSanitizer). Supported on MSVC only; MinGW toolchains
+# in this project have no sanitizer runtime.
+option(DDRAW_SANITIZERS "Enable AddressSanitizer" OFF)
+
+if(MINGW AND DDRAW_SANITIZERS)
+    message(WARNING "MinGW toolchain has no sanitizer runtime; disabling DDRAW_SANITIZERS")
+    set(DDRAW_SANITIZERS OFF CACHE BOOL "" FORCE)
+endif()
+
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(FATAL_ERROR
         "ddraw.dll must be 32-bit. Use a 32-bit (i686) MinGW toolchain, "
@@ -135,6 +144,9 @@ if(MSVC)
     # with the input system ddraw.lib that we link against.
     set_target_properties(ddraw_emu PROPERTIES ARCHIVE_OUTPUT_NAME "ddraw_emu")
     target_compile_options(ddraw_emu PRIVATE /arch:SSE2)
+    if(DDRAW_SANITIZERS)
+        target_compile_options(ddraw_emu PRIVATE /fsanitize=address)
+    endif()
     # Delay-loading user32, gdi32, gdiplus and opengl32 matches the original
     # project configuration. Removing it was tried for a reported MSVC
     # LoadLibrary hang, but the hang did not reproduce with delay-loading

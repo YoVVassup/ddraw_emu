@@ -24,6 +24,10 @@ DDrawImplementPointerTables(LPDIRECTDRAWSURFACE7, CDirectDrawSurface7, 128);
 
 namespace
 {
+	// Extra columns/rows allocated around a surface's backing store so that
+	// out-of-bounds writes by legacy games do not corrupt adjacent memory.
+	static constexpr DWORD SurfacePadding = 16;
+
 	// Holds the clipper's rectangles, or one fallback rectangle on error.
 	struct ClipRectList
 	{
@@ -233,10 +237,6 @@ CDirectDrawSurface7::~CDirectDrawSurface7(Void)
 		if (framebuffer->glFramebufferId != 0)
 			glDeleteFramebuffersEXT(1, &framebuffer->glFramebufferId); DDrawGLCheckError();
 
-	#if DDRAW_GL_USE_PIXEL_BUFFER
-		if (framebuffer->glPixelbufferId != 0)
-			glDeleteBuffers(1, &framebuffer->glPixelbufferId);
-	#endif // DDRAW_GL_USE_PIXEL_BUFFER
 
 		m_directDraw->releaseRenderDevice();
 
@@ -376,7 +376,8 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 		if ((m_ddSurfaceDesc2.dwFlags & DDSD_PITCH) != DDSD_PITCH)
 		{
 			m_ddSurfaceDesc2.dwFlags |= DDSD_PITCH;
-			m_ddSurfaceDesc2.lPitch = CalculatePitch(m_ddSurfaceDesc2.dwWidth, m_ddSurfaceDesc2.ddpfPixelFormat.dwRGBBitCount);
+			const DWORD paddedWidth = m_ddSurfaceDesc2.dwWidth + SurfacePadding;
+			m_ddSurfaceDesc2.lPitch = CalculatePitch(paddedWidth, m_ddSurfaceDesc2.ddpfPixelFormat.dwRGBBitCount);
 		
 #if DDRAW_DEBUG
 			const DWORD dwPitch = (m_ddSurfaceDesc2.dwWidth * (m_ddSurfaceDesc2.ddpfPixelFormat.dwRGBBitCount / 8));
@@ -437,8 +438,10 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 
 		struct { BITMAPINFOHEADER header; RGBQUAD colors[256]; } bmInfo = {};
 		bmInfo.header.biSize = sizeof(bmInfo.header);
-		bmInfo.header.biWidth = LONG(m_ddSurfaceDesc2.dwWidth);
-		bmInfo.header.biHeight = -LONG(m_ddSurfaceDesc2.dwHeight);
+		const DWORD paddedWidth = m_ddSurfaceDesc2.dwWidth + SurfacePadding;
+		const DWORD paddedHeight = m_ddSurfaceDesc2.dwHeight + SurfacePadding;
+		bmInfo.header.biWidth = LONG(paddedWidth);
+		bmInfo.header.biHeight = -LONG(paddedHeight);
 		bmInfo.header.biPlanes = 1;
 		bmInfo.header.biBitCount = WORD(m_ddSurfaceDesc2.ddpfPixelFormat.dwRGBBitCount);
 		bmInfo.header.biCompression = BI_RGB;
@@ -554,6 +557,7 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 		const GLvoid* textureData = m_ddSurfaceDesc2.lpSurface;
 
 		glPixelStorei(GL_UNPACK_ALIGNMENT, DirectDraw::ScanlineAlignment); DDrawGLCheckError();
+		setGLRowLength(True);
 	#else
 		const GLvoid* textureData = NULL;
 	#endif // DDRAW_DEBUG
@@ -561,6 +565,7 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 		glTexImage2D(GL_TEXTURE_2D, 0, framebuffer->glTextureInternalFormat,
 			m_ddSurfaceDesc2.dwWidth, m_ddSurfaceDesc2.dwHeight,
 			0, framebuffer->glTextureFormat, framebuffer->glTextureType, textureData); DDrawGLCheckError();
+		setGLRowLength(False);
 
 		const GLfloat texturePriority = ((m_ddSurfaceDesc2.ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) == DDSCAPS_SYSTEMMEMORY) ? 0.0f : 1.0f;
 		glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_PRIORITY, texturePriority);
@@ -568,11 +573,6 @@ HRESULT CDirectDrawSurface7::initializeInternal(LPDIRECTDRAW lpDD, LPDDSURFACEDE
 		glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
 		//*glDisable(GL_TEXTURE_2D); DDrawGLCheckError();
 
-	#if DDRAW_GL_USE_PIXEL_BUFFER
-		// create pixelbuffer
-		glGenBuffersARB(1, &framebuffer->glPixelbufferId); DDrawGLCheckError();
-		assert(framebuffer->glPixelbufferId != 0);
-	#endif // DDRAW_GL_USE_PIXEL_BUFFER
 
 #if 0
 		// create framebuffer
@@ -917,6 +917,7 @@ HRESULT STDCALL CDirectDrawSurface7::Blt(LPRECT lpDestRect, LPDIRECTDRAWSURFACE7
 	acquireAccess();
 
 	const Bool isColorFill = ((dwFlags & DDBLT_COLORFILL) == DDBLT_COLORFILL);
+	const Bool isDepthFill = (lpDDBltFx != NULL) && (lpDDBltFx->dwSize >= sizeof(DDBLTFX)) && ((dwFlags & DDBLT_DEPTHFILL) == DDBLT_DEPTHFILL);
 	CDirectDrawSurface7* sourceSurface = (lpDDSrcSurface != NULL) ? interfaceCast(lpDDSrcSurface) : NULL;
 
 	if ((lpDestRect != NULL) &&
@@ -929,6 +930,10 @@ HRESULT STDCALL CDirectDrawSurface7::Blt(LPRECT lpDestRect, LPDIRECTDRAWSURFACE7
 		if ((lpDDBltFx == NULL) || (lpDDBltFx->dwSize < sizeof(DDBLTFX)))
 			hResult = DDERR_INVALIDPARAMS;
 		else hResult = renderSurface(lpDestRect, lpDDSrcSurface, lpSrcRect, dwFlags, lpDDBltFx);
+	}
+	else if (isDepthFill)
+	{
+		hResult = fillDepthMemory(lpDestRect, lpDDBltFx->dwFillDepth);
 	}
 	else if ((lpDDSrcSurface == NULL) || (sourceSurface == NULL))
 	{
@@ -2677,7 +2682,10 @@ Bool CDirectDrawSurface7::saveToFile(const Char* fileName, ImageFormat imageForm
 
 			fwrite(&bmpFileHeader, sizeof(bmpFileHeader), 1, outputFile);
 			fwrite(&bmpInfoHeader, sizeof(bmpInfoHeader), 1, outputFile);
-			fwrite(m_ddSurfaceDesc2.lpSurface, dwImageSize, 1, outputFile);
+			const DWORD rowBytes = getWidth() * (getBpp() / 8);
+			const BYTE* pSrc = reinterpret_cast<const BYTE*>(m_ddSurfaceDesc2.lpSurface);
+			for (DWORD y = 0; y < getHeight(); y++)
+				fwrite(pSrc + y * m_ddSurfaceDesc2.lPitch, rowBytes, 1, outputFile);
 			break;
 		}
 		case ImageDDS:
@@ -2811,46 +2819,15 @@ Bool CDirectDrawSurface7::validateSystemMemory()
 
 	//*glEnable(GL_TEXTURE_2D); DDrawGLCheckError();
 
-#if DDRAW_GL_USE_PIXEL_BUFFER
-	if (framebuffer->glFramebufferId == 0)
-#endif // DDRAW_GL_USE_PIXEL_BUFFER
 	{
 		glBindTexture(GL_TEXTURE_2D, framebuffer->glTextureId); DDrawGLCheckError();
 		glPixelStorei(GL_PACK_ALIGNMENT, DirectDraw::ScanlineAlignment);
-		//glPixelStorei(GL_PACK_ROW_LENGTH, m_ddSurfaceDesc2.dwWidth);
+		setGLRowLength(True);
 		glGetTexImage(GL_TEXTURE_2D, 0, framebuffer->glTextureFormat, framebuffer->glTextureType, m_ddSurfaceDesc2.lpSurface); DDrawGLCheckError();
+		setGLRowLength(False);
 		
 		glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
 	}
-#if DDRAW_GL_USE_PIXEL_BUFFER
-	else
-	{
-		const Int32u width = getWidth();
-		const Int32u height = getHeight();
-		const Int32u bufferSize = getSizeInBytes();
-
-		glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, framebuffer->glFramebufferId); DDrawGLCheckError();
-		glReadBuffer(GL_COLOR_ATTACHMENT0_EXT);
-
-		glPixelStorei(GL_PACK_ALIGNMENT, DirectDraw::ScanlineAlignment);
-
-		glBindBufferARB(GL_PIXEL_PACK_BUFFER_ARB, framebuffer->glPixelbufferId); DDrawGLCheckError();
-		glBufferDataARB(GL_PIXEL_PACK_BUFFER_ARB, bufferSize, NULL, GL_STREAM_READ); DDrawGLCheckError();
-
-		glReadPixels(0, 0, width, height, framebuffer->glTextureFormat, framebuffer->glTextureType, NULL); DDrawGLCheckError();
-		Void* buffer = glMapBufferARB(GL_PIXEL_PACK_BUFFER_ARB, GL_READ_ONLY); DDrawGLCheckError();
-
-		assert(buffer != NULL);
-
-		Utils::copyMemory(m_ddSurfaceDesc2.lpSurface, buffer, bufferSize);
-
-		glUnmapBufferARB(GL_PIXEL_PACK_BUFFER_ARB); DDrawGLCheckError();
-		glBindBufferARB(GL_PIXEL_PACK_BUFFER_ARB, 0); DDrawGLCheckError();
-
-		glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0); DDrawGLCheckError();
-		glReadBuffer(GL_BACK);
-	}
-#endif // DDRAW_GL_USE_PIXEL_BUFFER
 
 	//*glDisable(GL_TEXTURE_2D); DDrawGLCheckError();
 
@@ -2875,6 +2852,21 @@ Bool CDirectDrawSurface7::validateVideoMemory()
 
 	framebuffer->bRefreshVideoMemory = False;
 	return True;
+}
+
+void CDirectDrawSurface7::setGLRowLength(Bool padded)
+{
+#if DDRAW_OPENGL
+	GLint rowLength = 0;
+	if (padded)
+	{
+		const Int32u bpp = getBpp();
+		if (bpp != 0)
+			rowLength = (GLint)(m_ddSurfaceDesc2.lPitch / (bpp / 8));
+	}
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, rowLength); DDrawGLCheckError();
+	glPixelStorei(GL_PACK_ROW_LENGTH, rowLength); DDrawGLCheckError();
+#endif // DDRAW_OPENGL
 }
 
 BOOL CDirectDrawSurface7::isSurfaceLocked() const
@@ -2938,24 +2930,10 @@ BOOL CDirectDrawSurface7::updateSurfaceRegion(const LPRECT lpRect, const LPVOID 
 	assert(framebuffer->glTextureId != 0);
 	glBindTexture(GL_TEXTURE_2D, framebuffer->glTextureId); DDrawGLCheckError();
 	glPixelStorei(GL_UNPACK_ALIGNMENT, DirectDraw::ScanlineAlignment); DDrawGLCheckError();
+	setGLRowLength(True);
 
-#if !DDRAW_GL_USE_PIXEL_BUFFER
 	glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, width, height, framebuffer->glTextureFormat, framebuffer->glTextureType, lpPixels); DDrawGLCheckError();
-#else
-	const Int32u bufferSize =  height * (width * (getBpp() / 8));
-	glBindBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB, framebuffer->glPixelbufferId); DDrawGLCheckError();
-	glBufferDataARB(GL_PIXEL_UNPACK_BUFFER_ARB, bufferSize, NULL, GL_STREAM_DRAW); DDrawGLCheckError();
-
-	Void* buffer = glMapBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB, GL_WRITE_ONLY); DDrawGLCheckError();
-	assert(buffer != NULL); 
-
-	Utils::copyMemory(buffer, lpPixels, bufferSize);
-	glUnmapBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB); DDrawGLCheckError();
-	
-	glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, width, height, framebuffer->glTextureFormat, framebuffer->glTextureType, NULL); DDrawGLCheckError();
-	
-	glBindBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB, 0); DDrawGLCheckError();
-#endif
+	setGLRowLength(False);
 
 	glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
 	//*glDisable(GL_TEXTURE_2D); DDrawGLCheckError();
@@ -3038,65 +3016,10 @@ LPVOID CDirectDrawSurface7::lockSurfaceRegion(const LPRECT lpRect, DWORD dwFlags
 
 	m_lockInfo.dwSize = DirectDraw::getSurfaceRegionSize(lpRect, &m_ddSurfaceDesc2);
 
-#if DDRAW_FAST_LOCK || !DDRAW_GL_USE_PIXEL_BUFFER
 	if ((m_lockInfo.dwFlags & DDLOCK_WRITEONLY) != DDLOCK_WRITEONLY)
 		validateSystemMemory();
 
 	m_lockInfo.lpSurface = DirectDraw::getSurfaceRegionPointer(lpRect, &m_ddSurfaceDesc2);
-#else
-
-	if ((m_lockInfo.dwFlags & DDLOCK_WRITEONLY) == DDLOCK_WRITEONLY)
-	{
-		m_lockInfo.glPboTarget = GL_PIXEL_UNPACK_BUFFER_ARB;
-		m_lockInfo.glPboUsage = GL_STREAM_DRAW_ARB;
-		m_lockInfo.glPboAccess = GL_WRITE_ONLY_ARB;
-	}
-	else if ((m_lockInfo.dwFlags & DDLOCK_READONLY) == DDLOCK_READONLY)
-	{
-		m_lockInfo.glPboTarget = GL_PIXEL_PACK_BUFFER_ARB;
-		m_lockInfo.glPboUsage = GL_STREAM_READ_ARB;
-		m_lockInfo.glPboAccess = GL_READ_ONLY_ARB;
-	}
-	else
-	{
-		m_lockInfo.glPboTarget = GL_PIXEL_UNPACK_BUFFER_ARB;
-		m_lockInfo.glPboUsage = GL_STREAM_DRAW_ARB;
-		m_lockInfo.glPboAccess = GL_READ_WRITE_ARB;
-	}
-
-	m_directDraw->acquireRenderDevice();
-
-	assert(framebuffer->glTextureId != 0);
-	glBindTexture(GL_TEXTURE_2D, framebuffer->glTextureId); DDrawGLCheckError();
-
-	const GLenum alignmentType = (m_lockInfo.glPboTarget == GL_PIXEL_UNPACK_BUFFER_ARB) ? GL_UNPACK_ALIGNMENT : GL_PACK_ALIGNMENT;
-	glPixelStorei(alignmentType, DirectDraw::ScanlineAlignment); DDrawGLCheckError();
-
-	assert(framebuffer->glPixelbufferId != 0);
-	glBindBufferARB(m_lockInfo.glPboTarget, framebuffer->glPixelbufferId); DDrawGLCheckError();
-	glBufferDataARB(m_lockInfo.glPboTarget, m_lockInfo.dwSize, NULL, m_lockInfo.glPboUsage); DDrawGLCheckError();
-
-	if (m_lockInfo.glPboTarget == GL_PIXEL_PACK_BUFFER_ARB)
-	{
-		const RECT& rDestRect = m_lockInfo.rRegion;
-		const Int32s x = rDestRect.left;
-		const Int32s y = rDestRect.top;
-		const Int32s width = GetRectWidth(&rDestRect);
-		const Int32s height = GetRectHeight(&rDestRect);
-
-		glReadPixels(x, y, width, height, framebuffer->glTextureFormat, framebuffer->glTextureType, NULL); DDrawGLCheckError();
-	}
-
-	m_lockInfo.lpSurface = glMapBufferARB(m_lockInfo.glPboTarget, m_lockInfo.glPboAccess); DDrawGLCheckError();
-	
-	//Utils::eraseMemory(m_lockInfo.lpSurface, m_lockInfo.dwSize);
-
-	glBindBufferARB(m_lockInfo.glPboTarget, 0); DDrawGLCheckError();
-	glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
-
-	m_directDraw->releaseRenderDevice();
-
-#endif // DDRAW_GL_USE_PIXEL_BUFFER
 
 	assert(m_lockInfo.lpSurface != NULL);
 	return m_lockInfo.lpSurface;
@@ -3153,7 +3076,7 @@ BOOL CDirectDrawSurface7::unlockSurfaceRegion(const LPRECT lpRect)
 		saveToFile(NULL, DefaultImageFormat, NULL, "_unlock");
 #endif // DDRAW_DEBUG
 
-#if DDRAW_FAST_LOCK || !DDRAW_GL_USE_PIXEL_BUFFER
+#if DDRAW_FAST_LOCK
 
 	if ((m_lockInfo.dwFlags & DDLOCK_READONLY) == DDLOCK_READONLY)
 	{
@@ -3161,7 +3084,7 @@ BOOL CDirectDrawSurface7::unlockSurfaceRegion(const LPRECT lpRect)
 		return TRUE;
 	}
 
-#endif // DDRAW_GL_USE_PIXEL_BUFFER
+#endif // DDRAW_FAST_LOCK
 
 #if DDRAW_FAST_LOCK
 
@@ -3174,8 +3097,6 @@ BOOL CDirectDrawSurface7::unlockSurfaceRegion(const LPRECT lpRect)
 	assert(framebuffer->glTextureId != 0);
 	glBindTexture(GL_TEXTURE_2D, framebuffer->glTextureId); DDrawGLCheckError();
 
-#if !DDRAW_GL_USE_PIXEL_BUFFER
-
 	const RECT& rDestRect = m_lockInfo.rRegion;
 	const Int32s x = rDestRect.left;
 	const Int32s y = rDestRect.top;
@@ -3183,33 +3104,9 @@ BOOL CDirectDrawSurface7::unlockSurfaceRegion(const LPRECT lpRect)
 	const Int32s height = GetRectHeight(&rDestRect);
 
 	glPixelStorei(GL_UNPACK_ALIGNMENT, DirectDraw::ScanlineAlignment); DDrawGLCheckError();
+	setGLRowLength(True);
 	glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, width, height, framebuffer->glTextureFormat, framebuffer->glTextureType, m_lockInfo.lpSurface); DDrawGLCheckError();
-
-#else
-
-	const GLenum alignmentType = (m_lockInfo.glPboTarget == GL_PIXEL_UNPACK_BUFFER_ARB) ? GL_UNPACK_ALIGNMENT : GL_PACK_ALIGNMENT;
-	glPixelStorei(alignmentType, DirectDraw::ScanlineAlignment); DDrawGLCheckError();
-
-	assert(framebuffer->glPixelbufferId != 0);
-	glBindBufferARB(m_lockInfo.glPboTarget, framebuffer->glPixelbufferId); DDrawGLCheckError();
-	glUnmapBufferARB(m_lockInfo.glPboTarget); DDrawGLCheckError();
-	
-	if (m_lockInfo.glPboTarget == GL_PIXEL_UNPACK_BUFFER_ARB)
-	{
-		const RECT& rDestRect = m_lockInfo.rRegion;
-		const Int32s x = rDestRect.left;
-		const Int32s y = rDestRect.top;
-		const Int32s width = GetRectWidth(&rDestRect);
-		const Int32s height = GetRectHeight(&rDestRect);
-
-		glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, width, height, framebuffer->glTextureFormat, framebuffer->glTextureType, NULL); DDrawGLCheckError();
-	}
-
-	glBindBufferARB(m_lockInfo.glPboTarget, 0); DDrawGLCheckError();
-	
-	framebuffer->bRefreshSystemMemory = True;
-
-#endif // DDRAW_GL_USE_PIXEL_BUFFER
+	setGLRowLength(False);
 	
 	glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
 	m_directDraw->releaseRenderDevice();
@@ -4622,6 +4519,71 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 	return DD_OK;
 
 #endif // DDRAW_OPENGL
+}
+
+HRESULT CDirectDrawSurface7::fillDepthMemory(LPRECT lpDestRect, DWORD dwDepth)
+{
+    if (!hasCaps(DDSCAPS_ZBUFFER)) return DDERR_INVALIDPARAMS;
+
+    acquireAccess();
+
+    LPVOID lpSurface = m_ddSurfaceDesc2.lpSurface;
+    if (lpSurface == NULL)
+    {
+        releaseAccess();
+        return DDERR_SURFACELOST;
+    }
+
+    const Int32u width = getWidth();
+    const Int32u height = getHeight();
+    const Int32u bpp = getBpp();
+    const Int32u bytesPerPixel = (bpp + 7) / 8;
+    if (bytesPerPixel == 0)
+    {
+        releaseAccess();
+        return DDERR_INVALIDPARAMS;
+    }
+
+    RECT rDestRect;
+    if (lpDestRect != NULL) rDestRect = *lpDestRect;
+    else { rDestRect.left = 0; rDestRect.top = 0; rDestRect.right = (LONG)width; rDestRect.bottom = (LONG)height; }
+
+    if (rDestRect.left < 0) rDestRect.left = 0;
+    if (rDestRect.top < 0) rDestRect.top = 0;
+    if (rDestRect.right > (LONG)width) rDestRect.right = (LONG)width;
+    if (rDestRect.bottom > (LONG)height) rDestRect.bottom = (LONG)height;
+
+    if (rDestRect.right <= rDestRect.left || rDestRect.bottom <= rDestRect.top)
+    {
+        releaseAccess();
+        return DD_OK;
+    }
+
+    BYTE depthBytes[4];
+    depthBytes[0] = (BYTE)(dwDepth & 0xFF);
+    depthBytes[1] = (BYTE)((dwDepth >> 8) & 0xFF);
+    depthBytes[2] = (BYTE)((dwDepth >> 16) & 0xFF);
+    depthBytes[3] = (BYTE)((dwDepth >> 24) & 0xFF);
+
+    const LONG pitch = m_ddSurfaceDesc2.lPitch;
+    const LONG rowBytes = (rDestRect.right - rDestRect.left) * bytesPerPixel;
+    BYTE* pRowBuf = (BYTE*)malloc(rowBytes);
+    if (pRowBuf == NULL)
+    {
+        releaseAccess();
+        return DDERR_OUTOFMEMORY;
+    }
+    for (LONG i = 0; i < rowBytes; i += bytesPerPixel)
+        memcpy(pRowBuf + i, depthBytes, bytesPerPixel);
+
+    BYTE* pBase = (BYTE*)lpSurface;
+    for (LONG y = rDestRect.top; y < rDestRect.bottom; y++)
+        memcpy(pBase + (y * pitch) + (rDestRect.left * bytesPerPixel), pRowBuf, rowBytes);
+
+    free(pRowBuf);
+
+    releaseAccess();
+    return DD_OK;
 }
 
 HRESULT CDirectDrawSurface7::renderToFramebuffer(Int32u framebufferId)
