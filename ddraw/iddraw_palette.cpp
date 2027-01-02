@@ -157,9 +157,7 @@ HRESULT CDirectDrawPalette::initializeInternal(LPDIRECTDRAW lpDD, DWORD dwFlags,
 			textureData = reinterpret_cast<GLvoid*>(m_lpEntries);
 		} else textureData = NULL;
 
-		GLenum internalFormat = GL_RGBA8;
-
-		glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, dwEntryCount, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, textureData); DDrawGLCheckError();
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, dwEntryCount, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, textureData); DDrawGLCheckError();
 
 		glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
 
@@ -313,16 +311,16 @@ HRESULT STDCALL CDirectDrawPalette::SetEntries(DWORD dwFlags, DWORD dwStartingEn
 			glBindTexture(GL_TEXTURE_2D, m_glTextureId); DDrawGLCheckError();
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 1); DDrawGLCheckError();
 
-			GLenum internalFormat = GL_RGBA8;
-			glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, dwEntryCount, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, m_lpEntries); DDrawGLCheckError();
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, dwEntryCount, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, m_lpEntries); DDrawGLCheckError();
 
 			glBindTexture(GL_TEXTURE_2D, 0); DDrawGLCheckError();
 #endif // DDRAW_OPENGL
 			m_directDraw->releaseRenderDevice();
 
-			// Propagate the palette change to surfaces that use it (D3D9 stores
-			// expanded pixels; GL updates its palette texture above).
+#if DDRAW_DIRECT3D
+			// D3D9 stores expanded pixels, so surfaces using this palette must be refreshed.
 			m_directDraw->markSurfacesUsingPalette(this);
+#endif // DDRAW_DIRECT3D
 
 			if (m_primaryAttachmentCount > 0)
 				m_directDraw->renderFrame();

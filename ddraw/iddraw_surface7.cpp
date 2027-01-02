@@ -4529,6 +4529,7 @@ HRESULT CDirectDrawSurface7::renderSurface(LPRECT lpDestRect, LPDIRECTDRAWSURFAC
 
 HRESULT CDirectDrawSurface7::fillDepthMemory(LPRECT lpDestRect, DWORD dwDepth)
 {
+    // Called from Blt while the surface access lock is already held.
     if (!hasCaps(DDSCAPS_ZBUFFER)) return DDERR_INVALIDPARAMS;
 
     LPVOID lpSurface = m_ddSurfaceDesc2.lpSurface;
@@ -4571,7 +4572,6 @@ HRESULT CDirectDrawSurface7::fillDepthMemory(LPRECT lpDestRect, DWORD dwDepth)
     BYTE* pRowBuf = (BYTE*)malloc(rowBytes);
     if (pRowBuf == NULL)
     {
-        releaseAccess();
         return DDERR_OUTOFMEMORY;
     }
     for (LONG i = 0; i < rowBytes; i += bytesPerPixel)
