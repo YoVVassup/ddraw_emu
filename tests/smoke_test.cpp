@@ -5391,6 +5391,34 @@ static int testWindowClipperOccluded(HMODULE hModule)
         DestroyWindow(hCover);
         hCover = NULL;
 
+        // A shaped cover window must subtract only its window region.
+        hCover = CreateWindowExA(0, windowClassName, "shaped cover", WS_POPUP,
+            origin.x + 8, origin.y + 8, 16, 16, NULL, NULL, hInstance, NULL);
+        if (hCover == NULL) break;
+        HRGN hShapedRgn = ::CreateRectRgn(0, 0, 8, 8);
+        if (hShapedRgn == NULL) break;
+        if (!::SetWindowRgn(hCover, hShapedRgn, TRUE))
+        {
+            ::DeleteObject(hShapedRgn);
+            break;
+        }
+        ::SetWindowPos(hCover, HWND_TOPMOST, origin.x + 8, origin.y + 8, 16, 16,
+            SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        ::UpdateWindow(hCover);
+
+        if (!smokeFillSurface(src, 32, 0x00112233)) break;
+        if (!smokeFillSurface(primary, 32, 0x00445566)) break;
+        if (primary->Blt(&clientScreen, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "Shaped cover blit inside region")) break;
+        if (!smokeExpectPixel(primary, 32, 20, 20, 0x00112233, "Shaped cover blit outside region")) break;
+
+        if (smokeColorFill(primary, &clientScreen, 0x00AABBCC) != DD_OK) break;
+        if (!smokeExpectPixel(primary, 32, 12, 12, 0x00445566, "Shaped cover fill inside region")) break;
+        if (!smokeExpectPixel(primary, 32, 20, 20, 0x00AABBCC, "Shaped cover fill outside region")) break;
+
+        DestroyWindow(hCover);
+        hCover = NULL;
+
         // A WS_EX_TRANSPARENT layered overlay must not obscure the game window.
         hCover = CreateWindowExA(WS_EX_LAYERED | WS_EX_TRANSPARENT, windowClassName,
             "transparent overlay", WS_POPUP, origin.x + 8, origin.y + 8, 16, 16,
