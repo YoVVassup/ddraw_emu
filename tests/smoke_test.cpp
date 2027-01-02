@@ -4862,6 +4862,14 @@ static int testBlitPalettizedColors(HMODULE hModule)
         entries[4].peRed = 255; // duplicate of entry 1
         if (FAILED(dd7->CreatePalette(DDPCAPS_8BIT | DDPCAPS_INITIALIZE | DDPCAPS_ALLOW256,
             entries, &palette, NULL)) || palette == NULL) break;
+        {
+            PALETTEENTRY e = {};
+            if (palette->GetEntries(0, 1, 1, &e) == DD_OK)
+            {
+                fprintf(stderr, "PaletteChange: after CreatePalette entry1=%02x%02x%02x", (unsigned)e.peRed, (unsigned)e.peGreen, (unsigned)e.peBlue);
+                fputc(10, stderr); fflush(stderr);
+            }
+        }
 
         src = smokeCreateSurface(dd7, 8, 8, 8);
         dstRgb = smokeCreateSurface(dd7, 8, 8, 32);
@@ -8053,6 +8061,14 @@ static int testPalettizedPrimaryPaletteChange(HMODULE hModule)
         PALETTEENTRY changed = {};
         changed.peGreen = 255;
         if (palette->SetEntries(0, 1, 1, &changed) != DD_OK) break;
+        {
+            PALETTEENTRY e = {};
+            if (palette->GetEntries(0, 1, 1, &e) == DD_OK)
+            {
+                fprintf(stderr, "PaletteChange: after SetEntries entry1=%02x%02x%02x", (unsigned)e.peRed, (unsigned)e.peGreen, (unsigned)e.peBlue);
+                fputc(10, stderr); fflush(stderr);
+            }
+        }
         if (!smokeFillSurface(dst, 32, 0)) break;
         if (dst->Blt(NULL, src, NULL, DDBLT_WAIT, NULL) != DD_OK) break;
         if (!smokeExpectPixel(dst, 32, 0, 0, 0x0000FF00, "PaletteChange green after")) break;
