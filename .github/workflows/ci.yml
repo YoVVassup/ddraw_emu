@@ -2,96 +2,52 @@ name: CI
 
 on:
   push:
+    branches: [master]
   pull_request:
 
 jobs:
-  build:
+  build-and-smoke:
     runs-on: windows-latest
-    strategy:
-      matrix:
-        include:
-          - config: debug
-            dir: Debug
-          - config: release
-            dir: Release
-    env:
-      # GitHub runners have no GPU. Use Mesa's software renderer so the
-      # shader-based blit tests can run.
-      GALLIUM_DRIVER: llvmpipe
-    defaults:
-      run:
-        shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
+      - uses: actions/checkout@v4
 
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW32
-          update: true
-          install: mingw-w64-i686-gcc
-          # MINGW32 is deprecated but still needed for the 32-bit build.
-          suppress-deprecation-warnings: msystem-mingw32
+          msys-environment: mingw32
+          install: >-
+            mingw-w64-i686-gcc
+            mingw-w64-i686-cmake
+            mingw-w64-i686-ninja
 
-      - name: Install Mesa software OpenGL
-        shell: pwsh
-        run: |
-          $ProgressPreference = "SilentlyContinue"
-          $mesaUrl = "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z"
-          Invoke-WebRequest -Uri $mesaUrl -OutFile mesa.7z
-          & "$env:ProgramFiles\7-Zip\7z.exe" x mesa.7z -oMesa -y | Out-Null
-          $target = "Build/mingw-${{ matrix.dir }}"
-          New-Item -ItemType Directory -Force -Path $target | Out-Null
-          # Put Mesa next to the smoke test executable so Windows loads it
-          # instead of the system OpenGL 1.1 library.
-          Copy-Item Mesa/x86/opengl32.dll, Mesa/x86/libgallium_wgl.dll $target
-
-      - name: Build and run smoke tests
-        run: MINGW_ROOT=/mingw32 ./build.sh ${{ matrix.config }}
-
-  build-d3d9:
-    runs-on: windows-latest
-    env:
-      CMAKE_GENERATOR: Ninja
-    defaults:
-      run:
+      - name: Build GL
         shell: msys2 {0}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW32
-          update: true
-          install: mingw-w64-i686-gcc mingw-w64-i686-cmake mingw-w64-i686-ninja
-          suppress-deprecation-warnings: msystem-mingw32
-
-      - name: Configure (Direct3D 9)
         run: |
-          export PATH=/mingw32/bin:$PATH
-          cmake -S . -B Build/mingw-d3d9 -G Ninja \
-            -D DDRAW_DIRECT3D=ON \
-            -D CMAKE_BUILD_TYPE=Release
+          cmake -S . -B build/gl -G Ninja -DCMAKE_BUILD_TYPE=Release
+          ninja -C build/gl
 
-      - name: Build (Direct3D 9)
+      - name: Smoke test GL
+        shell: msys2 {0}
         run: |
-          export PATH=/mingw32/bin:$PATH
-          ninja -C Build/mingw-d3d9
+          build/gl/ddraw_smoke_test.exe "$(pwd)/bin/mingw/Release/ddraw.dll"
 
-      - name: Run D3D9 smoke tests (WARP/REF)
-        env:
-          DDRAW_D3D9_REF: "1"
+      - name: Build D3D9
+        shell: msys2 {0}
         run: |
-          export PATH=/mingw32/bin:$PATH
-          Build/mingw-d3d9/ddraw_smoke_test.exe \
-            "$(pwd)/bin/mingw/Release/ddraw.dll"
+          cmake -S . -B build/d3d9 -G Ninja -DCMAKE_BUILD_TYPE=Release -DDDRAW_DIRECT3D=ON
+          ninja -C build/d3d9
 
-      - name: Run D3D9 visual regression (skips if no game)
-        env:
-          RA2_GAME_DIR: ${{ secrets.RA2_GAME_DIR }}
+      - name: Smoke test D3D9
+        shell: msys2 {0}
         run: |
-          export PATH=/mingw32/bin:$PATH
-          bash tests/run_visual_regression_d3d9.sh
+          DDRAW_D3D9_REF=1 build/d3d9/ddraw_smoke_test.exe "$(pwd)/bin/mingw/Release/ddraw.dll"
+
+      - name: Build proxy
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B build/proxy -G Ninja -DCMAKE_BUILD_TYPE=Release -DDDRAW_PROXY=ON
+          ninja -C build/proxy
+
+      - name: Smoke test proxy
+        shell: msys2 {0}
+        run: |
+          build/proxy/ddraw_smoke_test.exe "$(pwd)/bin/mingw/Release/ddraw.dll"

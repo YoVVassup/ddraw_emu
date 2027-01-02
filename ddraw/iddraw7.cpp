@@ -3058,6 +3058,17 @@ extern "C" BOOL STDCALL DDrawEmuTestGetD3D9PresentParams(DWORD* windowed, DWORD*
 	return FALSE;
 #endif
 }
+#else
+extern "C" BOOL STDCALL DDrawEmuTestResetD3D9Device()
+{
+	return FALSE;
+}
+
+extern "C" BOOL STDCALL DDrawEmuTestGetD3D9PresentParams(DWORD* windowed, DWORD* width, DWORD* height, DWORD* refreshRate)
+{
+	(void)windowed; (void)width; (void)height; (void)refreshRate;
+	return FALSE;
+}
 #endif // !DDRAW_PROXY
 
 Bool CDirectDraw7::acquireRenderDevice(Int32u deviceIndex)

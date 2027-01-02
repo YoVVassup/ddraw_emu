@@ -25,6 +25,16 @@ extern "C" void STDCALL DDrawEmuTestSetBadClipListCount(BOOL enable)
 {
 	g_badClipListCount = enable ? 1 : 0;
 }
+#else
+extern "C" void STDCALL DDrawEmuTestSetFailGetClipList(BOOL enable)
+{
+	(void)enable;
+}
+
+extern "C" void STDCALL DDrawEmuTestSetBadClipListCount(BOOL enable)
+{
+	(void)enable;
+}
 #endif // !DDRAW_PROXY
 
 #if DDRAW_PROXY

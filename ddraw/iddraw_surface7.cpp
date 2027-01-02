@@ -102,6 +102,16 @@ extern "C" void STDCALL DDrawEmuTestDetachSurfacePixels(LPDIRECTDRAWSURFACE7 lpS
 	if (surface != NULL)
 		surface->DDrawEmuTestDetachPixels();
 }
+#else
+extern "C" void STDCALL DDrawEmuTestSetFailDIBSection(BOOL enable)
+{
+	(void)enable;
+}
+
+extern "C" void STDCALL DDrawEmuTestDetachSurfacePixels(LPDIRECTDRAWSURFACE7 lpSurface)
+{
+	(void)lpSurface;
+}
 #endif // !DDRAW_PROXY
 
 static void logSurfaceInfo(const char* label, CDirectDrawSurface7* surface)
