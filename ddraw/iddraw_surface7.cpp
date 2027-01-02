@@ -2464,7 +2464,10 @@ Int32u CDirectDrawSurface7::getHeight() const
 
 Int32u CDirectDrawSurface7::getBpp() const
 {
-	return m_ddSurfaceDesc2.ddpfPixelFormat.dwRGBBitCount;
+	Int32u bpp = m_ddSurfaceDesc2.ddpfPixelFormat.dwRGBBitCount;
+	if (bpp == 0 && (m_ddSurfaceDesc2.ddpfPixelFormat.dwFlags & DDPF_ZBUFFER) == DDPF_ZBUFFER)
+		bpp = m_ddSurfaceDesc2.ddpfPixelFormat.dwZBufferBitDepth;
+	return bpp;
 }
 
 Int32u CDirectDrawSurface7::getSizeInBytes() const
@@ -4528,12 +4531,9 @@ HRESULT CDirectDrawSurface7::fillDepthMemory(LPRECT lpDestRect, DWORD dwDepth)
 {
     if (!hasCaps(DDSCAPS_ZBUFFER)) return DDERR_INVALIDPARAMS;
 
-    acquireAccess();
-
     LPVOID lpSurface = m_ddSurfaceDesc2.lpSurface;
     if (lpSurface == NULL)
     {
-        releaseAccess();
         return DDERR_SURFACELOST;
     }
 
@@ -4543,7 +4543,6 @@ HRESULT CDirectDrawSurface7::fillDepthMemory(LPRECT lpDestRect, DWORD dwDepth)
     const Int32u bytesPerPixel = (bpp + 7) / 8;
     if (bytesPerPixel == 0)
     {
-        releaseAccess();
         return DDERR_INVALIDPARAMS;
     }
 
@@ -4558,7 +4557,6 @@ HRESULT CDirectDrawSurface7::fillDepthMemory(LPRECT lpDestRect, DWORD dwDepth)
 
     if (rDestRect.right <= rDestRect.left || rDestRect.bottom <= rDestRect.top)
     {
-        releaseAccess();
         return DD_OK;
     }
 
@@ -4585,7 +4583,6 @@ HRESULT CDirectDrawSurface7::fillDepthMemory(LPRECT lpDestRect, DWORD dwDepth)
 
     free(pRowBuf);
 
-    releaseAccess();
     return DD_OK;
 }
 
