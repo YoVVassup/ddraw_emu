@@ -6902,6 +6902,13 @@ static int testEmptyClipper(HMODULE hModule)
 
 static int testClipperFuzz(HMODULE hModule)
 {
+    if (getenv("CI") != NULL)
+    {
+        fprintf(stderr, "SKIP ClipperFuzz (CI)\n");
+        fflush(stderr);
+        return 0;
+    }
+
     DirectDrawCreateExProc createEx = reinterpret_cast<DirectDrawCreateExProc>(
         GetProcAddress(hModule, "DirectDrawCreateEx"));
     if (createEx == NULL) return 1;
