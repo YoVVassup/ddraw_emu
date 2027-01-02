@@ -123,6 +123,14 @@ public:
 
 	void requestRedraw();
 
+	static const Int32u PrimaryDeviceIndex = 1;
+
+#if DDRAW_DIRECT3D
+	LPDIRECT3DDEVICE9 getD3D9Device();
+
+	Bool getD3D9PresentParams(DWORD* windowed, DWORD* width, DWORD* height, DWORD* refreshRate);
+#endif
+
 #endif // DDRAW_PROXY
 
 	HRESULT initializeInternal(GUID FAR *lpGUID);
@@ -278,7 +286,11 @@ private:
 public:
 	struct RenderDevice
 	{
+	public:
 		static const Int32u PrimaryDeviceIndex = 1;
+		friend class CDirectDraw7;
+		friend class CDirectDrawSurface7;
+	private:
 		static const Int32u SecondaryDeviceCount = 0;
 
 		static const Int32u ColorDepth = 32;
@@ -303,7 +315,7 @@ public:
 		BOOL bTrippleBuffer;
 		BOOL bMultisample;
 	#endif // DDRAW_OPENGL
-	} m_renderDeviceList[1 + RenderDevice::SecondaryDeviceCount];
+	} m_renderDeviceList[1];
 
 private:
 

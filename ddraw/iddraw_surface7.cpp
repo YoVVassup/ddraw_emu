@@ -3228,7 +3228,7 @@ namespace
 	{
 		if (directDraw == NULL)
 			return NULL;
-		return directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex).lpD3DDevice;
+		return directDraw->getD3D9Device();
 	}
 
 	template <typename T>
@@ -3253,7 +3253,7 @@ namespace
 		Bool acquired;
 
 		explicit D3D9RenderDeviceLock(CDirectDraw7* dd)
-			: directDraw(dd), acquired((dd != NULL) && dd->acquireRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex)) {}
+			: directDraw(dd), acquired((dd != NULL) && dd->acquireRenderDevice(CDirectDraw7::PrimaryDeviceIndex)) {}
 
 		~D3D9RenderDeviceLock()
 		{

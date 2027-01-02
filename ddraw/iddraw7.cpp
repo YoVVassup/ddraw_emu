@@ -1468,6 +1468,32 @@ void CDirectDraw7::requestRedraw()
 	m_window.bForceRedraw = TRUE;
 }
 
+#if DDRAW_DIRECT3D
+LPDIRECT3DDEVICE9 CDirectDraw7::getD3D9Device()
+{
+	return getRenderDevice(PrimaryDeviceIndex).lpD3DDevice;
+}
+
+Bool CDirectDraw7::getD3D9PresentParams(DWORD* windowed, DWORD* width, DWORD* height, DWORD* refreshRate)
+{
+	if (!acquireRenderDevice(PrimaryDeviceIndex))
+		return FALSE;
+
+	auto& renderDevice = getRenderDevice(PrimaryDeviceIndex);
+	if (windowed != NULL)
+		*windowed = renderDevice.d3dPresentParams.Windowed;
+	if (width != NULL)
+		*width = renderDevice.d3dPresentParams.BackBufferWidth;
+	if (height != NULL)
+		*height = renderDevice.d3dPresentParams.BackBufferHeight;
+	if (refreshRate != NULL)
+		*refreshRate = renderDevice.d3dPresentParams.FullScreen_RefreshRateInHz;
+
+	releaseRenderDevice();
+	return TRUE;
+}
+#endif
+
 Bool CDirectDraw7::initializeWindow()
 {
 	if (m_window.bInitialized == TRUE)
@@ -1828,7 +1854,7 @@ Bool CDirectDraw7::initializeRenderingDevice()
 Bool CDirectDraw7::updateViewport()
 {
 #if !DDRAW_OPENGL
-	RenderDevice& renderDevice = getRenderDevice(RenderDevice::PrimaryDeviceIndex);
+	auto& renderDevice = getRenderDevice(PrimaryDeviceIndex);
 	if (renderDevice.lpD3DDevice == NULL)
 		return False;
 
@@ -3052,10 +3078,10 @@ extern "C" BOOL STDCALL DDrawEmuTestResetD3D9Device()
 	if (directDraw == NULL)
 		return FALSE;
 	directDraw->initializeRenderingDevice();
-	if (!directDraw->acquireRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex))
+	if (!directDraw->acquireRenderDevice(CDirectDraw7::PrimaryDeviceIndex))
 		return FALSE;
 
-	const Bool result = directDraw->resetD3D9Device(directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex));
+	const Bool result = directDraw->resetD3D9Device(directDraw->getRenderDevice(CDirectDraw7::PrimaryDeviceIndex));
 	directDraw->releaseRenderDevice();
 	return result ? TRUE : FALSE;
 #else
@@ -3067,21 +3093,10 @@ extern "C" BOOL STDCALL DDrawEmuTestGetD3D9PresentParams(DWORD* windowed, DWORD*
 {
 #if DDRAW_DIRECT3D && !DDRAW_OPENGL
 	CDirectDraw7* directDraw = CDirectDraw7::getCurrentInstance();
-	if (directDraw == NULL || !directDraw->acquireRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex))
+	if (directDraw == NULL)
 		return FALSE;
 
-	CDirectDraw7::RenderDevice& renderDevice = directDraw->getRenderDevice(CDirectDraw7::RenderDevice::PrimaryDeviceIndex);
-	if (windowed != NULL)
-		*windowed = renderDevice.d3dPresentParams.Windowed;
-	if (width != NULL)
-		*width = renderDevice.d3dPresentParams.BackBufferWidth;
-	if (height != NULL)
-		*height = renderDevice.d3dPresentParams.BackBufferHeight;
-	if (refreshRate != NULL)
-		*refreshRate = renderDevice.d3dPresentParams.FullScreen_RefreshRateInHz;
-
-	directDraw->releaseRenderDevice();
-	return TRUE;
+	return directDraw->getD3D9PresentParams(windowed, width, height, refreshRate);
 #else
 	return FALSE;
 #endif
@@ -3340,20 +3355,20 @@ Bool CDirectDraw7::renderFrame()
 	{
 #if DDRAW_OPENGL
 		// Hold the render device for the whole frame: one bind and one unbind per frame.
-		if (acquireRenderDevice(RenderDevice::PrimaryDeviceIndex))
+		if (acquireRenderDevice(PrimaryDeviceIndex))
 		{
 			primarySurface->renderToFramebuffer(0);
 
-			RenderDevice& renderDevice = getRenderDevice(RenderDevice::PrimaryDeviceIndex);
+			auto& renderDevice = getRenderDevice(PrimaryDeviceIndex);
 			GLRenderContext* renderContext = renderDevice.renderContext;
 			renderContext->swapBuffers();
 
 			releaseRenderDevice();
 		}
 #elif DDRAW_DIRECT3D
-		if (acquireRenderDevice(RenderDevice::PrimaryDeviceIndex))
+		if (acquireRenderDevice(PrimaryDeviceIndex))
 		{
-			RenderDevice& renderDevice = getRenderDevice(RenderDevice::PrimaryDeviceIndex);
+			auto& renderDevice = getRenderDevice(PrimaryDeviceIndex);
 			HRESULT coop = renderDevice.lpD3DDevice ? renderDevice.lpD3DDevice->TestCooperativeLevel() : E_FAIL;
 			DxEmu::debugLog("DirectDraw", "renderFrame: acquired device, coop=0x%08X", (unsigned)coop);
 			if (renderDevice.lpD3DDevice != NULL && primarySurface->presentD3D9())
